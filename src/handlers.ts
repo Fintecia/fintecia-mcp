@@ -8,6 +8,7 @@ import {
   type Period,
 } from "./sat/parse.js";
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
+import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
 import {
   InMemoryFielProvider,
   type FielMaterial,
@@ -490,10 +491,38 @@ async function uploadBatch(
   let accepted = 0;
   let totalFiles = 0;
   const rejected: UploadRejection[] = [];
+
+  // Unzip + parse + extract cada CFDI local; el backend recibe SOLO el extracto
+  // (S3), nunca el XML ni los campos de firma. Un zip corrupto o un XML no-CFDI
+  // se reporta como rechazado, sin abortar el lote.
+  const cfdis: unknown[] = [];
   for (const zip of zips) {
-    const result = await client.upload({ taxpayerRfc, zipBase64: zip });
-    accepted += result.accepted;
-    totalFiles += result.totalFiles ?? 0;
+    let xmls: Array<{ name: string; xml: string }>;
+    try {
+      xmls = await unzipBase64Zip(zip);
+    } catch (err) {
+      rejected.push({
+        folioFiscal: null,
+        reason: `zip inválido: ${(err as Error).message}`,
+      });
+      continue;
+    }
+    totalFiles += xmls.length;
+    for (const { name, xml } of xmls) {
+      try {
+        cfdis.push(extractoFromXml(xml));
+      } catch (err) {
+        rejected.push({
+          folioFiscal: null,
+          reason: `${name}: ${(err as Error).message}`,
+        });
+      }
+    }
+  }
+
+  if (cfdis.length > 0) {
+    const result = await client.uploadExtractos({ taxpayerRfc, cfdis });
+    accepted = result.accepted;
     rejected.push(...result.rejected);
   }
   return { accepted, rejected, totalFiles };
