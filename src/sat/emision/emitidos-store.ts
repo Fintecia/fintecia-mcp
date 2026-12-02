@@ -15,6 +15,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import type { Cifrado } from "../cifrado.js";
 
 const MES_RE = /^\d{4}-\d{2}$/;
 // uuid (con guiones) + serie/folio; sin `.` ni `/` para no escapar del baseDir.
@@ -41,12 +42,17 @@ export interface EmitidosStore {
   save(uuid: string, xmlTimbrado: string, fecha: string): Promise<string>;
   /** Lista los nombres de archivo (`<uuid>.xml`) de un mes, ordenados. */
   list(mes: string): Promise<string[]>;
+  /** Lee (y descifra) un CFDI emitido guardado; null si no existe. */
+  load(uuid: string, mes: string): Promise<string | null>;
   /** Borra un CFDI guardado (p. ej. tras validar con la descarga SAT). */
   remove(uuid: string, mes: string): Promise<void>;
 }
 
 export class FileEmitidosStore implements EmitidosStore {
-  constructor(private readonly baseDir: string = defaultEmitidosDir()) {}
+  constructor(
+    private readonly baseDir: string = defaultEmitidosDir(),
+    private readonly cifrado?: Cifrado,
+  ) {}
 
   private dirFor(mes: string): string {
     if (!MES_RE.test(mes)) {
@@ -60,7 +66,9 @@ export class FileEmitidosStore implements EmitidosStore {
     const dir = this.dirFor(mes);
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `${safe(uuid)}.xml`);
-    await fs.writeFile(file, xmlTimbrado, { mode: 0o600 });
+    // Cifrado en reposo (issue #230): el XML timbrado NO queda en texto plano.
+    const data = this.cifrado ? this.cifrado.encrypt(xmlTimbrado) : xmlTimbrado;
+    await fs.writeFile(file, data, { mode: 0o600 });
     return file;
   }
 
@@ -71,6 +79,16 @@ export class FileEmitidosStore implements EmitidosStore {
       return entries.filter((e) => e.endsWith(".xml")).sort();
     } catch {
       return [];
+    }
+  }
+
+  async load(uuid: string, mes: string): Promise<string | null> {
+    const dir = this.dirFor(mes);
+    try {
+      const data = await fs.readFile(path.join(dir, `${safe(uuid)}.xml`), "utf8");
+      return this.cifrado ? this.cifrado.decrypt(data) : data;
+    } catch {
+      return null;
     }
   }
 
