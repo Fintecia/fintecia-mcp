@@ -28,6 +28,12 @@ export interface UploadZip {
   zipBase64: string;
 }
 
+/** Lote de extractos contables (S3) que el backend ingiere vía `cfdiToEntry`. */
+export interface UploadExtractos {
+  taxpayerRfc: string;
+  cfdis: unknown[];
+}
+
 export interface UploadClientConfig {
   /** Fintecia backend base URL (no trailing slash). */
   baseUrl: string;
@@ -55,6 +61,29 @@ export class UploadClient {
           authorization: `Bearer ${this.config.idToken}`,
         },
         body: JSON.stringify(zip),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`upload failed: ${res.status}`);
+    }
+    return parseUploadResponse(await res.json());
+  }
+
+  /**
+   * Sube un lote de extractos contables (S3). El backend espera
+   * `{taxpayerRfc, cfdis:[extractos]}` — el XML y los campos de firma no salen
+   * de la máquina. El backend ingiere cada extracto vía `cfdiToEntry`.
+   */
+  async uploadExtractos(body: UploadExtractos): Promise<UploadResponse> {
+    const res = await this.fetch(
+      `${this.config.baseUrl}/api/v1/mcp/cfdi/upload`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.config.idToken}`,
+        },
+        body: JSON.stringify(body),
       },
     );
     if (!res.ok) {
