@@ -53,6 +53,25 @@ describe("UploadClient", () => {
     await expect(client.upload(zip)).rejects.toThrow(/401/);
   });
 
+  test("uploadExtractos posts {taxpayerRfc, cfdis} (formato de extracto)", async () => {
+    let body: unknown;
+    const client = new UploadClient({
+      ...CFG,
+      fetchFn: mockFetch((input, init) => {
+        body = JSON.parse(String(init?.body));
+        return jsonResponse({ accepted: 1, rejected: [] });
+      }),
+    });
+
+    const extractos = {
+      taxpayerRfc: "AAA010101AAA",
+      cfdis: [{ uuid: "uuid-1", total: 100 }],
+    };
+    const r = await client.uploadExtractos(extractos);
+    expect(body).toEqual(extractos);
+    expect(r.accepted).toBe(1);
+  });
+
   test("rejects a malformed response shape", async () => {
     const client = new UploadClient({
       ...CFG,
