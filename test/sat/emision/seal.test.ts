@@ -4,7 +4,9 @@ import { Credential } from "@nodecfdi/credentials/node";
 import {
   signCadenaOriginal,
   replaceSello,
+  sealCfdi,
 } from "../../../src/sat/emision/seal.js";
+import { buildCadenaOriginal } from "../../../src/sat/emision/cadena-origen.js";
 
 // Fixture FIEL de test (PKCS#8 PEM sin password) — sirve para ejercitar el
 // crypto core de firma; no es un CSD real.
@@ -17,6 +19,27 @@ const KEY = readFileSync(
   "utf8",
 );
 const credential = Credential.create(CER, KEY, "");
+
+// CFDI 4.0 mínimo con Sello="" (el placeholder que T4 emite y T5 reemplaza).
+const XML = `<?xml version="1.0" encoding="UTF-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" Version="4.0" Fecha="2026-12-02T12:00:00" Sello="" FormaPago="03" NoCertificado="00001000000000000001" SubTotal="2000.00" Moneda="MXN" Total="2320.00" TipoDeComprobante="I" Exportacion="01" MetodoPago="PUE" LugarExpedicion="97000">
+  <cfdi:Emisor Rfc="XAXX010101000" Nombre="FINTECIA" RegimenFiscal="601"/>
+  <cfdi:Receptor Rfc="AAA010101AAA" Nombre="CLIENTE" DomicilioFiscalReceptor="97000" RegimenFiscalReceptor="601" UsoCFDI="G03"/>
+  <cfdi:Conceptos>
+    <cfdi:Concepto ClaveProdServ="84111500" Cantidad="1.00" ClaveUnidad="E48" Descripcion="Servicio" ValorUnitario="2000.00" Importe="2000.00" ObjetoImp="02">
+      <cfdi:Impuestos>
+        <cfdi:Traslados>
+          <cfdi:Traslado Base="2000.00" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="320.00"/>
+        </cfdi:Traslados>
+      </cfdi:Impuestos>
+    </cfdi:Concepto>
+  </cfdi:Conceptos>
+  <cfdi:Impuestos TotalImpuestosTrasladados="320.00">
+    <cfdi:Traslados>
+      <cfdi:Traslado Base="2000.00" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="320.00"/>
+    </cfdi:Traslados>
+  </cfdi:Impuestos>
+</cfdi:Comprobante>`;
 
 describe("signCadenaOriginal (T5)", () => {
   it("firma y verifica una cadena original (round-trip RSA-SHA256)", () => {
@@ -37,7 +60,13 @@ describe("signCadenaOriginal (T5)", () => {
     expect(credential.verify("cadena B", signature, "sha256")).toBe(false);
   });
 
-  it("produce sellos distintos para cadenas distintas (no determinista fijo)", () => {
+  it("es determinista: misma cadena y key → mismo sello", () => {
+    const a = signCadenaOriginal("cadena A", credential);
+    const b = signCadenaOriginal("cadena A", credential);
+    expect(a).toBe(b);
+  });
+
+  it("produce sellos distintos para cadenas distintas", () => {
     const a = signCadenaOriginal("cadena A", credential);
     const b = signCadenaOriginal("cadena B", credential);
     expect(a).not.toBe(b);
@@ -58,5 +87,28 @@ describe("replaceSello (T5)", () => {
     expect(() =>
       replaceSello('<cfdi:Comprobante Sello="ya-firmado"/>', "x"),
     ).toThrow(/placeholder/);
+  });
+
+  it("lanza si hay múltiples placeholders (no reemplaza el primero en silencio)", () => {
+    const xml = '<a Sello=""/><cfdi:Comprobante Sello=""/>';
+    expect(() => replaceSello(xml, "x")).toThrow(/múltiples/);
+  });
+});
+
+describe("sealCfdi (flujo compuesto end-to-end)", () => {
+  it("sella el XML y el Sello verifica contra la cadena original", () => {
+    const sealed = sealCfdi(XML, credential);
+
+    expect(sealed).not.toContain('Sello=""');
+
+    const m = sealed.match(/Sello="([^"]+)"/);
+    expect(m).not.toBeNull();
+    const sello = m![1];
+
+    // La cadena original excluye Sello/Certificado, así que es la misma para el
+    // XML pre-sello y el sellado.
+    const cadena = buildCadenaOriginal(XML);
+    const signature = Buffer.from(sello, "base64").toString("binary");
+    expect(credential.verify(cadena, signature, "sha256")).toBe(true);
   });
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { buildCadenaOriginal } from "../../../src/sat/emision/cadena-origen.js";
 
 // CFDI 4.0 de ingreso mínimo: 1 concepto + 1 traslado IVA, sin complemento.
@@ -32,6 +34,10 @@ const GOLDEN =
   "2000.00|002|Tasa|0.160000|320.00|" +
   "2000.00|002|Tasa|0.160000|320.00|320.00||";
 
+function readFixture(name: string): string {
+  return readFileSync(path.resolve(process.cwd(), "test/fixtures", name), "utf8");
+}
+
 describe("buildCadenaOriginal (T5, TS puro)", () => {
   it("produce la cadena original exacta del XSLT (caso ingreso V1)", () => {
     expect(buildCadenaOriginal(XML)).toBe(GOLDEN);
@@ -43,15 +49,28 @@ describe("buildCadenaOriginal (T5, TS puro)", () => {
     expect(co.endsWith("||")).toBe(true);
   });
 
-  it("NO incluye el Sello ni el Certificado", () => {
-    const co = buildCadenaOriginal(XML);
-    // El XML de entrada no lleva Sello/Certificado en la cadena por definición;
-    // acá verificamos que esos atributos no aparezcan como campos.
-    expect(co).not.toContain("|Sello");
+  it("NO incluye el Sello ni el Certificado, aunque estén en el XML", () => {
+    const xml = XML.replace(
+      'Version="4.0"',
+      'Version="4.0" Sello="firma-falsa" Certificado="MIIBfalso"',
+    );
+    const co = buildCadenaOriginal(xml);
+    expect(co).not.toContain("firma-falsa");
+    expect(co).not.toContain("MIIBfalso");
+    // La cadena queda idéntica: Sello/Certificado no forman parte de ella.
+    expect(co).toBe(GOLDEN);
   });
 
   it("lanza si falta el Comprobante", () => {
     expect(() => buildCadenaOriginal("<a/>")).toThrow(/Comprobante/);
+  });
+
+  it("lanza con XML vacío", () => {
+    expect(() => buildCadenaOriginal("")).toThrow(/Comprobante/);
+  });
+
+  it("lanza con entrada que no es XML", () => {
+    expect(() => buildCadenaOriginal("esto no es xml")).toThrow(/Comprobante/);
   });
 
   it("omite atributos opcionales ausentes (sin doble pipe vacío)", () => {
@@ -59,5 +78,47 @@ describe("buildCadenaOriginal (T5, TS puro)", () => {
     const co = buildCadenaOriginal(xml);
     // Serie y Folio ausentes → la cadena arranca igual en Version y salta a Fecha.
     expect(co.startsWith("||4.0|2026-12-02T12:00:00|")).toBe(true);
+  });
+
+  it("normaliza whitespace en los valores (normalize-space)", () => {
+    const xml = XML.replace(
+      'Nombre="FINTECIA"',
+      'Nombre="  FINTECIA   SA\nDE\tCV  "',
+    );
+    const co = buildCadenaOriginal(xml);
+    expect(co).toContain("|FINTECIA SA DE CV|");
+  });
+});
+
+describe("buildCadenaOriginal — referencia independiente (CryptoSys FirmaSAT)", () => {
+  // cfdv40-min.xml + su cadena original fueron confirmados por CryptoSys contra
+  // el XSLT oficial del SAT con software XSLT independiente. Es el cross-check
+  // externo de nuestra re-implementación (no deriva de nuestra lectura del XSLT).
+  const xml = readFixture("cfdv40-min.xml");
+  const reference = readFixture("cfdv40-min-cadena.txt");
+
+  it("reproduce byte a byte la cadena original confirmada por el SAT", () => {
+    expect(buildCadenaOriginal(xml)).toBe(reference);
+  });
+});
+
+describe("buildCadenaOriginal — casos ricos (retenciones, multi-concepto, relacionados)", () => {
+  const xml = readFixture("cfdi-ingreso-40.xml");
+
+  it("reproduce la cadena del fixture con retención, 2 conceptos y CfdiRelacionados", () => {
+    const expected =
+      "||4.0|A|12345|2024-01-15T10:30:00|01||2000.00|200.00|MXN|1.00|2171.20|I|01|PUE|06600|" +
+      "04|11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|" +
+      "XAXX010101000|EMISOR TEST SA DE CV|601|" +
+      "AAA010101AAA|RECEPTOR TEST SA DE CV|06600|601|G03|" +
+      "01010101|2|H87|Servicio de consultoria|1000.00|2000.00|02|" +
+      "2000.00|002|Tasa|0.160000|320.00|" +
+      "2000.00|001|Tasa|0.100000|200.00|" +
+      "43211600|1|H87|Equipo de computo|0.00|0.00|01|" +
+      "001|200.00|200.00|" +
+      "2000.00|002|Tasa|0.160000|320.00|" +
+      "320.00|003|Tasa|0.160000|51.20|" +
+      "371.20||";
+    expect(buildCadenaOriginal(xml)).toBe(expected);
   });
 });

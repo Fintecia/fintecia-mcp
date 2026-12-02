@@ -35,13 +35,23 @@ export function signCadenaOriginal(
 
 /**
  * Reemplaza el placeholder `Sello=""` (que emite T4) con el sello firmado.
- * Lanza si no encuentra el placeholder — no queremos devolver un XML sin sellar.
+ * Exige exactamente UNA ocurrencia: cero o varias lanzan, en vez de reemplazar
+ * silenciosamente la primera.
  */
 export function replaceSello(xml: string, selloBase64: string): string {
-  if (!xml.includes('Sello=""')) {
+  const placeholder = 'Sello=""';
+  const first = xml.indexOf(placeholder);
+  if (first === -1) {
     throw new Error('El XML no tiene el placeholder Sello="" para reemplazar');
   }
-  return xml.replace('Sello=""', `Sello="${selloBase64}"`);
+  if (xml.indexOf(placeholder, first + placeholder.length) !== -1) {
+    throw new Error('El XML tiene múltiples placeholders Sello=""');
+  }
+  return (
+    xml.slice(0, first) +
+    `Sello="${selloBase64}"` +
+    xml.slice(first + placeholder.length)
+  );
 }
 
 /**
