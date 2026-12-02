@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Server } from "node:http";
 import { TOOLS } from "./tools.js";
-import { createHandlers, type ToolHandler } from "./handlers.js";
+import { createHandlers, startAutoDownloadIfEnabled, type HandlerDeps, type ToolHandler } from "./handlers.js";
 import { FINANCIALS_GLOSSARY } from "./glossary.js";
 import { TelemetryClient, type TelemetryClientConfig } from "./telemetry/client.js";
 import { SessionStore } from "./auth/session.js";
@@ -67,7 +67,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
 
   let onboard: { server: Server; url: string } | null = null;
 
-  const handlers = createHandlers({
+  const deps: HandlerDeps = {
     fielProvider,
     uploadBaseUrl: API_BASE_URL,
     getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
@@ -81,7 +81,12 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
         })),
       );
     },
-  });
+  };
+  const handlers = createHandlers(deps);
+
+  // Auto-descarga local opt-in (mcp #21): off por defecto. Cuando está activa,
+  // pre-fetchea los CFDI en segundo plano para que el agente los tenga listos.
+  startAutoDownloadIfEnabled(deps);
 
   const withTelemetry = (name: string, handler: ToolHandler): ToolHandler => {
     return async (input) => {
