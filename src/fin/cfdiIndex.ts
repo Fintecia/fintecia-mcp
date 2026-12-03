@@ -19,6 +19,7 @@ import os from "node:os";
 import JSZip from "jszip";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import type { CfdiData } from "../sat/cfdi/types.js";
+import type { CifradoBinario } from "../sat/cifrado.js";
 
 // RFC charset (A-Z, dígitos, Ñ, &) + `_` + `-`. Espejo de `artifacts.ts`
 // `safe()`: una clave de directorio jamás debe poder atravesar la base.
@@ -135,8 +136,11 @@ async function isDir(p: string): Promise<boolean> {
 /** Unzip y devuelve el XML crudo de cada entry `.xml` (en orden de nombre). */
 export async function extractXmlEntries(
   zipPath: string,
+  cifrado?: CifradoBinario,
 ): Promise<Array<{ name: string; xml: string }>> {
-  const buf = await fs.readFile(zipPath);
+  const raw = await fs.readFile(zipPath);
+  // Cifrado en reposo (issue #230): descifra el zip antes de unzippear.
+  const buf = cifrado ? await cifrado.decrypt(raw) : raw;
   const zip = await JSZip.loadAsync(buf);
   const out: Array<{ name: string; xml: string }> = [];
   for (const name of Object.keys(zip.files).sort()) {
@@ -153,12 +157,15 @@ export async function extractXmlEntries(
  * zip corrupto/ilegible y un XML no-CFDI/malformado se saltan (índice parcial
  * > ninguno); el XML crudo igual queda en disco para un detail manual.
  */
-export async function buildIndex(downloadsDir: string): Promise<CfdiIndexEntry[]> {
+export async function buildIndex(
+  downloadsDir: string,
+  cifrado?: CifradoBinario,
+): Promise<CfdiIndexEntry[]> {
   const entries: CfdiIndexEntry[] = [];
   for (const loc of await listDownloadedZips(downloadsDir)) {
     let xmls: Array<{ name: string; xml: string }>;
     try {
-      xmls = await extractXmlEntries(loc.absPath);
+      xmls = await extractXmlEntries(loc.absPath, cifrado);
     } catch {
       continue;
     }
@@ -200,6 +207,8 @@ export async function computeFingerprint(downloadsDir: string): Promise<string> 
 export interface CfdiIndexStoreOptions {
   downloadsDir: string;
   indexFile: string;
+  /** Cifrado en reposo de los zips (issue #230); opcional. */
+  cifrado?: CifradoBinario;
 }
 
 interface PersistedIndex {
@@ -226,7 +235,7 @@ export class CfdiIndexStore {
 
   /** Reescanea los zips y regenera + persiste el índice (ignora la caché). */
   async rebuild(): Promise<CfdiIndexEntry[]> {
-    const entries = await buildIndex(this.opts.downloadsDir);
+    const entries = await buildIndex(this.opts.downloadsDir, this.opts.cifrado);
     const fingerprint = await computeFingerprint(this.opts.downloadsDir);
     await this.writeCache({ fingerprint, entries });
     return entries;

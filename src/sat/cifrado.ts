@@ -2,11 +2,9 @@
  * Cifrado en reposo de la data local del MCP (FEP #220, issue #230).
  *
  * Cifra los zips descargados y los CFDI emitidos con AES-256-GCM: el contenido
- * local deja de estar en texto plano (hoy solo 0700/0600). El payload cifrado
- * es base64(iv || authTag || ciphertext). La clave (32 bytes) vive SOLO en el
- * keychain del SO — mismo patrón que la contraseña de la e-firma.
- *
- * Detalle de implementación no público (no se documenta en el repo público).
+ * local deja de estar en texto plano (hoy solo 0700/0600). La clave (32 bytes)
+ * vive SOLO en el keychain del SO — mismo patrón que la contraseña de la
+ * e-firma. Detalle de implementación no público.
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
@@ -20,39 +18,71 @@ export function generateKey(): Buffer {
   return randomBytes(32);
 }
 
-/** Cifra `plaintext` con AES-256-GCM; devuelve base64(iv || tag || ciphertext). */
-export function encryptSecret(plaintext: string, key: Buffer): string {
+/** Cifra un buffer con AES-256-GCM; devuelve iv || tag || ciphertext. */
+export function encryptBuffer(plain: Buffer, key: Buffer): Buffer {
   const iv = randomBytes(IV_LEN);
   const cipher = createCipheriv(ALGO, key, iv);
-  const enc = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return Buffer.concat([iv, tag, enc]).toString("base64");
+  return Buffer.concat([iv, tag, enc]);
 }
 
-/** Descifra un payload producido por `encryptSecret`. Lanza si el tag no valida. */
-export function decryptSecret(payload: string, key: Buffer): string {
-  const buf = Buffer.from(payload, "base64");
-  if (buf.length < IV_LEN + TAG_LEN) {
+/** Descifra un buffer producido por `encryptBuffer`. Lanza si el tag no valida. */
+export function decryptBuffer(payload: Buffer, key: Buffer): Buffer {
+  if (payload.length < IV_LEN + TAG_LEN) {
     throw new Error("payload cifrado inválido");
   }
-  const iv = buf.subarray(0, IV_LEN);
-  const tag = buf.subarray(IV_LEN, IV_LEN + TAG_LEN);
-  const enc = buf.subarray(IV_LEN + TAG_LEN);
+  const iv = payload.subarray(0, IV_LEN);
+  const tag = payload.subarray(IV_LEN, IV_LEN + TAG_LEN);
+  const enc = payload.subarray(IV_LEN + TAG_LEN);
   const decipher = createDecipheriv(ALGO, key, iv);
   decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+  return Buffer.concat([decipher.update(enc), decipher.final()]);
 }
 
-/** Contrato de cifrado que los stores inyectan (testeable sin crypto real). */
+/** Cifra texto (UTF-8) → base64. */
+export function encryptSecret(plaintext: string, key: Buffer): string {
+  return encryptBuffer(Buffer.from(plaintext, "utf8"), key).toString("base64");
+}
+
+/** Descifra base64 → texto (UTF-8). */
+export function decryptSecret(payload: string, key: Buffer): string {
+  return decryptBuffer(Buffer.from(payload, "base64"), key).toString("utf8");
+}
+
+/** Contrato de cifrado de texto (testeable sin crypto real). */
 export interface Cifrado {
   encrypt(plaintext: string): string;
   decrypt(ciphertext: string): string;
 }
 
-/** Adaptador de `encryptSecret`/`decryptSecret` a la forma `Cifrado`. */
+/** Adaptador de texto a la forma `Cifrado` con una clave ya resuelta. */
 export function cifradoConClave(key: Buffer): Cifrado {
   return {
     encrypt: (plaintext) => encryptSecret(plaintext, key),
     decrypt: (ciphertext) => decryptSecret(ciphertext, key),
+  };
+}
+
+/** Contrato de cifrado binario (zips): cifra/descifra buffers. */
+export interface CifradoBinario {
+  encrypt(plain: Buffer): Promise<Buffer>;
+  decrypt(cipher: Buffer): Promise<Buffer>;
+}
+
+/**
+ * Adaptador binario con clave lazy (keychain): resuelve y cachea la clave la
+ * primera vez; después cifra/descifra en sync sobre la clave cacheada.
+ */
+export function cifradoBinarioLazy(getKey: () => Promise<Buffer>): CifradoBinario {
+  let cached: Promise<Buffer> | null = null;
+  const key = (): Promise<Buffer> => (cached ??= getKey());
+  return {
+    async encrypt(plain) {
+      return encryptBuffer(plain, await key());
+    },
+    async decrypt(cipher) {
+      return decryptBuffer(cipher, await key());
+    },
   };
 }
