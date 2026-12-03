@@ -31,10 +31,12 @@ import {
   defaultIndexFile,
 } from "./fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
+import { writeFile } from "node:fs/promises";
 import {
   facturar,
   type FacturarInput,
 } from "./sat/emision/facturar.js";
+import { buildFacturaPdf } from "./sat/emision/pdf.js";
 import { buildPacsFromEnv } from "./sat/timbre/factory.js";
 import {
   FileEmitidosStore,
@@ -445,6 +447,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       emitidosStore,
     });
 
+    // T11: PDF de la representación impresa (desde el XML timbrado local).
+    // Se guarda junto al XML (mismo mes/uuid, extensión .pdf, 0600).
+    const pdf = await buildFacturaPdf(result.xmlTimbrado);
+    const pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
+    await writeFile(pdfPath, pdf, { mode: 0o600 });
+
     // S7: el extracto contable se sube al backend (mismo flujo que un descargado).
     await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
 
@@ -455,6 +463,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       receptorRfc: factura.receptor.rfc,
       total: result.extracto.total,
       localPath: result.localPath,
+      pdfPath,
     });
   });
 

@@ -1,4 +1,5 @@
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHandlers } from "../../../src/handlers.js";
@@ -101,6 +102,11 @@ describe("cfdi_emitir handler (T10)", () => {
     expect(result.emisorRfc).toBe(RFC);
     expect(result.receptorRfc).toBe("AAA010101AAA");
     expect(result.total).toBe(2171.2);
+
+    // T11: el PDF se generó y quedó junto al XML (mismo mes/uuid, .pdf).
+    expect(result.pdfPath).toContain(path.join("2024-01", `${UUID}.pdf`));
+    const pdfBytes = await readFile(result.pdfPath);
+    expect(pdfBytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
 
     // El extracto se subió al backend (una sola vez).
     expect(fetchFn).toHaveBeenCalledTimes(1);
