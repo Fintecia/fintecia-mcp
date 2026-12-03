@@ -9,9 +9,10 @@ import { createHandlers } from "../../src/handlers.js";
 import { InMemoryJobStore } from "../../src/sat/jobs.js";
 import { InMemoryFielProvider } from "../../src/sat/fielProvider.js";
 import { FileDownloadArtifactStore } from "../../src/sat/artifacts.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import JSZip from "jszip";
 
 type Captured = { event: string; data?: Record<string, unknown> };
 
@@ -34,6 +35,16 @@ try {
 
   const jobStore = new InMemoryJobStore();
 
+  // Un zip válido con un CFDI timbrado dentro (el refactor de uploadBatch ahora
+  // unzipea + parsea, así que el fake "ZmFrZQ==" ya no alcanza).
+  const cfdiXml = readFileSync(
+    path.resolve(process.cwd(), "test/fixtures/cfdi-ingreso-40.xml"),
+    "utf8",
+  );
+  const fakeZip = new JSZip();
+  fakeZip.file("cfdi.xml", cfdiXml);
+  const fakeZipBase64 = await fakeZip.generateAsync({ type: "base64" });
+
   const handlers = createHandlers({
     fielProvider,
     jobStore,
@@ -42,7 +53,7 @@ try {
     uploadBaseUrl: "https://invalid.example",
     emit,
     descargaClient: {
-      descargar: async () => ["ZmFrZQ=="], // base64("fake") — one fake package
+      descargar: async () => [fakeZipBase64],
     },
     fetchFn: (async () => ({
       ok: true,
