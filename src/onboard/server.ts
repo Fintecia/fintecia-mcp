@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
+import { tryServeStatic } from "./static.js";
 import type { FielStore } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -310,6 +311,13 @@ export function startOnboardServer(
         if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) {
           send(403, { ok: false, error: "forbidden host" });
           return;
+        }
+
+        // Sirve el build web de Expo (gateway dual) si está configurado. Same-origin
+        // con los endpoints de abajo → la webapp hace fetch relativo (/auth, /fiel).
+        const webappDist = process.env.FINTECIA_WEBAPP_DIST;
+        if (req.method === "GET" && webappDist) {
+          if (await tryServeStatic(webappDist, req.url ?? "/", res)) return;
         }
 
         if (req.method === "GET" && req.url === "/") {
