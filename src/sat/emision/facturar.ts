@@ -3,14 +3,14 @@
  *
  * Une S4–S7 en un solo flujo, en el orden del Anexo 20:
  *   cargar CSD (BYO-CSD) → armar FacturaInput → generar XML → sellar →
- *   validar pre-timbre → timbrar (router PAC salud/costo) → guardar local
+ *   validar pre-timbre → timbrar (vía backend, S6) → guardar local
  *   cifrado → derivar extracto contable (para `cfdiToEntry` del backend).
  *
  * Si la validación pre-timbre falla, NO se timbra (no se gasta un folio en un
  * XML inválido). El `.key` y el password nunca salen de la máquina.
  *
  * `facturar` es puro respecto de sus dependencias (todas inyectables) para
- * STRICT TDD: `loadFiel`, los PACs, el store local y el reloj.
+ * STRICT TDD: `loadFiel`, el `stamp` (backend), el store local y el reloj.
  */
 
 import type {
@@ -21,13 +21,11 @@ import type {
 import type { FielMaterial } from "../fielProvider.js";
 import type { CredencialTipo } from "../../fiel/store.js";
 import type { ExtractoContable } from "../cfdi/types.js";
-import type { PacTimbrePort } from "../timbre/types.js";
 import type { EmitidosStore } from "./emitidos-store.js";
 import { buildCredential, emisorFromCredential } from "./csd.js";
 import { generateCfdiXml } from "./generator.js";
 import { sealCfdi } from "./seal.js";
 import { validarPreTimbre } from "./validar.js";
-import { PacTimbreRouter } from "../timbre/router.js";
 import { procesarCfdiEmitido } from "./emitir.js";
 
 /** Formatea un `Date` como el `Fecha` del CFDI (`YYYY-MM-DDTHH:mm:ss`, hora local). */
@@ -56,10 +54,11 @@ export interface FacturarInput {
   folio?: string;
 }
 
-/** Dependencias inyectables (todas) — testeable sin PAC real ni keychain. */
+/** Dependencias inyectables (todas) — testeable sin red (backend) ni keychain. */
 export interface FacturarDeps {
   loadFiel: (rfc: string, tipo?: CredencialTipo) => Promise<FielMaterial | null>;
-  pacs: PacTimbrePort[];
+  /** Timbra el XML sellado vía backend y devuelve UUID + XML timbrado. */
+  stamp: (xmlSellado: string) => Promise<{ uuid: string; xmlTimbrado: string }>;
   emitidosStore: EmitidosStore;
   now?: () => Date;
 }
@@ -118,8 +117,7 @@ export async function facturar(
     throw new Error(`Validación pre-timbre falló: ${errores.join("; ")}`);
   }
 
-  const router = new PacTimbreRouter(deps.pacs);
-  const { uuid, xmlTimbrado } = await router.stamp(xmlSellado);
+  const { uuid, xmlTimbrado } = await deps.stamp(xmlSellado);
 
   const procesado = await procesarCfdiEmitido(xmlTimbrado, deps.emitidosStore);
 
