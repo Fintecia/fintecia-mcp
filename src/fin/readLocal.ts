@@ -6,6 +6,7 @@
 import path from "node:path";
 import { extractXmlEntries } from "./cfdiIndex.js";
 import type { CfdiIndexEntry } from "./cfdiIndex.js";
+import type { CifradoBinario } from "../sat/cifrado.js";
 
 // Campos de búsqueda por metadata (S4). Sólo estos cinco, tal como define la
 // spec — no se indexa ni se busca el resto (emisorRfc/receptorRfc/fecha/total
@@ -36,9 +37,10 @@ export function searchEntries(
 export async function readCfdiXml(
   downloadsDir: string,
   entry: CfdiIndexEntry,
+  cifrado?: CifradoBinario,
 ): Promise<string> {
   const zipPath = path.join(downloadsDir, entry.requestKey, entry.tipo, entry.zipFile);
-  const xmls = await extractXmlEntries(zipPath);
+  const xmls = await extractXmlEntries(zipPath, cifrado);
   const found = xmls.find((x) => x.name === entry.entryName);
   if (!found) {
     throw new Error(`XML ${entry.entryName} no encontrado en ${entry.zipFile}`);

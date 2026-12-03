@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import type { CifradoBinario } from "./cifrado.js";
 
 /**
  * Disk-backed persistence for downloaded SAT packages (CFDI zips).
@@ -43,7 +44,10 @@ export function buildRequestKey(rfc: string, desde: string, hasta: string): stri
 }
 
 export class FileDownloadArtifactStore implements DownloadArtifactStore {
-  constructor(private readonly baseDir: string = defaultBaseDir()) {}
+  constructor(
+    private readonly baseDir: string = defaultBaseDir(),
+    private readonly cifrado?: CifradoBinario,
+  ) {}
 
   private dirFor(requestKey: string, tipo: string): string {
     return path.join(this.baseDir, safe(requestKey), safe(tipo));
@@ -58,7 +62,10 @@ export class FileDownloadArtifactStore implements DownloadArtifactStore {
     const dir = this.dirFor(requestKey, tipo);
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, `${String(index).padStart(3, "0")}.zip`);
-    await fs.writeFile(file, Buffer.from(zipBase64, "base64"), { mode: 0o600 });
+    const bin = Buffer.from(zipBase64, "base64");
+    // Cifrado en reposo (issue #230): el zip no queda en texto plano en disco.
+    const data = this.cifrado ? await this.cifrado.encrypt(bin) : bin;
+    await fs.writeFile(file, data, { mode: 0o600 });
     return file;
   }
 
@@ -84,7 +91,8 @@ export class FileDownloadArtifactStore implements DownloadArtifactStore {
     const result: string[] = [];
     for (const entry of zips) {
       const buf = await fs.readFile(path.join(dir, entry));
-      result.push(buf.toString("base64"));
+      const bin = this.cifrado ? await this.cifrado.decrypt(buf) : buf;
+      result.push(bin.toString("base64"));
     }
     return result;
   }
