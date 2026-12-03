@@ -18,6 +18,7 @@ import { deriveClientCandidates } from "../fin/clientCandidates.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
 import { buildFacturaPdf } from "../sat/emision/pdf.js";
+import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { buildPacsFromEnv } from "../sat/timbre/factory.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
@@ -575,20 +576,53 @@ export function startOnboardServer(
 
             // El CFDI ya está timbrado. El PDF es best-effort: si falla NO se
             // lanza (un retry re-timbraría); se reporta pdfError en el 200.
+            let pdf: Buffer | null = null;
             let pdfBase64: string | null = null;
             let pdfError: string | null = null;
             try {
-              const pdf = await buildFacturaPdf(result.xmlTimbrado);
+              pdf = await buildFacturaPdf(result.xmlTimbrado);
               pdfBase64 = pdf.toString("base64");
             } catch (e) {
               pdfError = (e as Error).message;
             }
+
+            // Email post-timbrado: sube XML+PDF al backend (server-side Resend).
+            // Best-effort: NUNCA lanza.
+            let emailStatus: EmailStatus = "skipped";
+            let emailError: string | null = null;
+            if (pdf) {
+              try {
+                const emailResult = await sendFacturaEmail(
+                  {
+                    taxpayerRfc: body.emisorRfc,
+                    uuid: result.uuid,
+                    xmlTimbrado: result.xmlTimbrado,
+                    pdf,
+                    emails: body.receptor.emails ?? [],
+                    serie: body.serie ?? "",
+                    folio: body.folio ?? "",
+                  },
+                  {
+                    uploadBaseUrl: API_BASE_URL,
+                    getAuthToken: async () => session.idToken,
+                  },
+                );
+                emailStatus = emailResult.emailStatus;
+                emailError = emailResult.emailError;
+              } catch (e) {
+                emailStatus = "failed";
+                emailError = (e as Error).message;
+              }
+            }
+
             send(200, {
               ok: true,
               uuid: result.uuid,
               total: result.extracto.total,
               pdfBase64,
               pdfError,
+              emailStatus,
+              emailError,
             });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });

@@ -38,6 +38,7 @@ import {
   type FacturarInput,
 } from "./sat/emision/facturar.js";
 import { buildFacturaPdf } from "./sat/emision/pdf.js";
+import { sendFacturaEmail, type EmailStatus } from "./sat/emision/email.js";
 import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
 import { buildPacsFromEnv } from "./sat/timbre/factory.js";
 import {
@@ -170,6 +171,9 @@ function toFacturarInput(input: Record<string, unknown>): FacturarInput {
       codigoPostal: String(receptor.codigoPostal),
       regimenFiscalReceptor: String(receptor.regimenFiscalReceptor),
       usoCfdi: String(receptor.usoCfdi),
+      ...(receptor.emails != null
+        ? { emails: (receptor.emails as unknown[]).map((e) => String(e)) }
+        : {}),
     },
     conceptos,
     formaPago: String(input.formaPago),
@@ -478,14 +482,45 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     // Post-timbrado: el CFDI YA está sellado y guardado localmente. El PDF y el
     // upload son best-effort: si fallan NO se lanza (un retry re-timbraría un
     // segundo CFDI y gastaría otro folio). Se reporta el estado, no se rompe.
+    let pdf: Buffer | null = null;
     let pdfPath: string | null = null;
     let pdfError: string | null = null;
     try {
-      const pdf = await buildFacturaPdf(result.xmlTimbrado);
+      pdf = await buildFacturaPdf(result.xmlTimbrado);
       pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
       await writeFile(pdfPath, pdf, { mode: 0o600 });
     } catch (e) {
       pdfError = (e as Error).message;
+    }
+
+    // Post-timbrado best-effort: sube XML+PDF al backend para el email (S12).
+    // NUNCA lanza.
+    let emailStatus: EmailStatus = "skipped";
+    let emailError: string | null = null;
+    if (pdf) {
+      try {
+        const emailResult = await sendFacturaEmail(
+          {
+            taxpayerRfc: factura.emisorRfc,
+            uuid: result.uuid,
+            xmlTimbrado: result.xmlTimbrado,
+            pdf,
+            emails: factura.receptor.emails ?? [],
+            serie: factura.serie ?? "",
+            folio: factura.folio ?? "",
+          },
+          {
+            uploadBaseUrl: deps.uploadBaseUrl,
+            getAuthToken: deps.getAuthToken,
+            fetchFn: deps.fetchFn,
+          },
+        );
+        emailStatus = emailResult.emailStatus;
+        emailError = emailResult.emailError;
+      } catch (e) {
+        emailStatus = "failed";
+        emailError = (e as Error).message;
+      }
     }
 
     let uploadStatus: "ok" | "failed" = "ok";
@@ -506,6 +541,8 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       localPath: result.localPath,
       pdfPath,
       pdfError,
+      emailStatus,
+      emailError,
       uploadStatus,
       uploadError,
     });

@@ -269,6 +269,10 @@ export const TOOLS: ToolDef[] = [
           .string()
           .describe("Régimen fiscal del receptor (c_RegimenFiscal)."),
         usoCfdi: z.string().describe("Uso del CFDI (catálogo c_UsoCFDI)."),
+        emails: z
+          .array(z.string())
+          .optional()
+          .describe("Emails del receptor para enviarle el XML+PDF post-timbrado."),
       }),
       conceptos: z
         .array(
