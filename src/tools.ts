@@ -364,4 +364,14 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { destructiveHint: true },
   },
+  {
+    name: "fintecia_client_candidates",
+    description:
+      "Suggest clients derived from your locally-downloaded EMITIDOS (issued " +
+      "invoices). Each distinct receptor becomes a candidate (RFC + razón social). " +
+      "Use it to pre-populate the client catalog — the user confirms which to add " +
+      "(never auto-creates). Local read, no backend.",
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true },
+  },
 ];

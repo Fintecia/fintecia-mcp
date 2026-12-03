@@ -31,6 +31,7 @@ import {
   defaultIndexFile,
 } from "./fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
+import { deriveClientCandidates } from "./fin/clientCandidates.js";
 import { writeFile } from "node:fs/promises";
 import {
   facturar,
@@ -495,6 +496,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("fintecia_client_delete", async (input) => {
     return json(await clientAction(input, "delete"));
+  });
+
+  // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+  handlers.set("fintecia_client_candidates", async () => {
+    const entries = await cfdiIndex.entries();
+    return json({ candidates: deriveClientCandidates(entries) });
   });
 
   // Everything else keeps a stub until its task lands.
