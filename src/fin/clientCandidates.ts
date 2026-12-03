@@ -26,10 +26,11 @@ export function deriveClientCandidates(
   for (const e of entries) {
     if (e.tipo !== "emitidos") continue;
     if (!e.receptorRfc) continue;
-    const existing = byRfc.get(e.receptorRfc);
-    // Primer registro, o rellena el nombre si antes estaba vacío.
-    if (existing === undefined || (existing === null && e.receptorNombre !== null)) {
+    // La última razón social no-nula gana (el índice va por fecha ascendente).
+    if (e.receptorNombre !== null) {
       byRfc.set(e.receptorRfc, e.receptorNombre);
+    } else if (!byRfc.has(e.receptorRfc)) {
+      byRfc.set(e.receptorRfc, null);
     }
   }
   return [...byRfc.entries()]

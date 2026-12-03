@@ -108,12 +108,19 @@ describe("facturar (T10, flujo compuesto)", () => {
 
   it("genera → sella → valida → timbra → guarda → deriva extracto", async () => {
     let stamped: string | undefined;
+    let loadedTipo: string | undefined;
     const result = await facturar(input, {
-      loadFiel: async () => material,
+      loadFiel: async (_rfc, tipo) => {
+        loadedTipo = tipo;
+        return material;
+      },
       pacs: [fakePac((xml) => (stamped = xml))],
       emitidosStore: store,
       now: () => new Date(2026, 11, 3, 9, 5, 7),
     });
+
+    // La emisión firma con el CSD, no la e-firma.
+    expect(loadedTipo).toBe("csd");
 
     // El XML que llegó al PAC está sellado (Sello no vacío) y con el emisor del
     // CSD (no un RFC inventado).
@@ -140,5 +147,26 @@ describe("facturar (T10, flujo compuesto)", () => {
         emitidosStore: store,
       }),
     ).rejects.toThrow(/No hay CSD registrado/);
+  });
+
+  it("lanza si todos los PAC fallan (failover exhausto)", async () => {
+    const failingPac: PacTimbrePort = {
+      name: "failing",
+      costPerTimbre: 1,
+      async ping() {
+        return { healthy: true, latencyMs: 1, checkedAt: new Date() };
+      },
+      async stamp() {
+        throw new Error("PAC down");
+      },
+    };
+
+    await expect(
+      facturar(input, {
+        loadFiel: async () => material,
+        pacs: [failingPac],
+        emitidosStore: store,
+      }),
+    ).rejects.toThrow(/Timbre falló en todos los PAC/);
   });
 });

@@ -43,6 +43,14 @@ describe("deriveClientCandidates", () => {
     expect(candidates).toEqual([{ rfc: "AAA010101AAA", nombre: "Cliente A" }]);
   });
 
+  it("la razón social más reciente no-nula gana", () => {
+    const candidates = deriveClientCandidates([
+      entry({ receptorRfc: "AAA010101AAA", receptorNombre: "Nombre Viejo" }),
+      entry({ receptorRfc: "AAA010101AAA", receptorNombre: "Nombre Nuevo" }),
+    ]);
+    expect(candidates).toEqual([{ rfc: "AAA010101AAA", nombre: "Nombre Nuevo" }]);
+  });
+
   it("devuelve vacío si no hay emitidos", () => {
     expect(deriveClientCandidates([])).toEqual([]);
   });

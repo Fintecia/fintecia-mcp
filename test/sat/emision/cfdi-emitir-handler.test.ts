@@ -78,7 +78,7 @@ describe("cfdi_emitir handler (T10)", () => {
 
   it("emite, sube el extracto y devuelve uuid + status", async () => {
     const fielProvider = new InMemoryFielProvider();
-    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" });
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
 
     const fetchFn = jest.fn(async () => ({
       ok: true,
@@ -134,5 +134,31 @@ describe("cfdi_emitir handler (T10)", () => {
       /No hay CSD registrado/,
     );
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("no lanza si el upload falla (devuelve uuid + uploadStatus failed)", async () => {
+    const fielProvider = new InMemoryFielProvider();
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
+
+    const fetchFn = jest.fn(async () => {
+      throw new Error("network down");
+    });
+
+    const handlers = createHandlers({
+      fielProvider,
+      pacs: [fakePac],
+      emitidosStore: new FileEmitidosStore(dir),
+      uploadBaseUrl: "https://api.example",
+      getAuthToken: async () => "token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const result = JSON.parse(text(await handlers.get("cfdi_emitir")!(input)));
+
+    // El CFDI ya está timbrado: no lanza, reporta el fallo del upload.
+    expect(result.uuid).toBe(UUID);
+    expect(result.status).toBe("timbre_ok");
+    expect(result.uploadStatus).toBe("failed");
+    expect(result.uploadError).toBeTruthy();
   });
 });

@@ -29,11 +29,11 @@ export interface FielProvider {
 export class InMemoryFielProvider implements FielProvider {
   private readonly entries = new Map<string, FielMaterial>();
 
-  set(rfc: string, material: FielMaterial): void {
-    this.entries.set(rfc.toUpperCase(), material);
+  set(rfc: string, material: FielMaterial, tipo: CredencialTipo = "fiel"): void {
+    this.entries.set(`${rfc.toUpperCase()}:${tipo}`, material);
   }
 
-  async load(rfc: string, _tipo?: CredencialTipo): Promise<FielMaterial | null> {
-    return this.entries.get(rfc.toUpperCase()) ?? null;
+  async load(rfc: string, tipo: CredencialTipo = "fiel"): Promise<FielMaterial | null> {
+    return this.entries.get(`${rfc.toUpperCase()}:${tipo}`) ?? null;
   }
 }
