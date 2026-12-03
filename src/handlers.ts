@@ -38,6 +38,7 @@ import {
   type FacturarInput,
 } from "./sat/emision/facturar.js";
 import { buildFacturaPdf } from "./sat/emision/pdf.js";
+import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
 import { buildPacsFromEnv } from "./sat/timbre/factory.js";
 import {
   FileEmitidosStore,
@@ -109,6 +110,8 @@ export interface HandlerDeps {
   pacs?: PacTimbrePort[];
   /** Store local de emitidos (FEP #220 T7). Default: `FileEmitidosStore`. */
   emitidosStore?: EmitidosStore;
+  /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
+  idempotencyStore?: IdempotencyStore;
 }
 
 function stub(name: string): ToolHandler {
@@ -436,17 +439,41 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
-    // Cifrado-at-rest del store de emitidos (issue #230): el `FileEmitidosStore`
-    // acepta un `Cifrado` (texto, sync), pero la clave vive en el keychain
-    // (async). Falta un adaptador texto-lazy; por ahora queda con 0700/0600.
-    const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore();
+    const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
     const pacs = deps.pacs ?? buildPacsFromEnv();
+    const idempotencyStore = deps.idempotencyStore ?? new FileIdempotencyStore();
+    const idempotencyKey =
+      typeof input.idempotencyKey === "string" && input.idempotencyKey.trim() !== ""
+        ? input.idempotencyKey.trim()
+        : undefined;
+
+    // Idempotencia: si el key ya fue usado, devuelve el resultado guardado (no
+    // re-timbra) — evita gastar un folio en un retry tras timeout/redrop.
+    if (idempotencyKey) {
+      const prior = await idempotencyStore.get(idempotencyKey);
+      if (prior) {
+        return json({
+          uuid: prior.uuid,
+          total: prior.total,
+          status: "timbre_ok",
+          idempotentReplay: true,
+        });
+      }
+    }
 
     const result = await facturar(factura, {
       loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
       pacs,
       emitidosStore,
     });
+
+    // Guarda el key → uuid ANTES de los pasos best-effort (PDF/upload).
+    if (idempotencyKey) {
+      await idempotencyStore.set(idempotencyKey, {
+        uuid: result.uuid,
+        total: result.extracto.total,
+      });
+    }
 
     // Post-timbrado: el CFDI YA está sellado y guardado localmente. El PDF y el
     // upload son best-effort: si fallan NO se lanza (un retry re-timbraría un

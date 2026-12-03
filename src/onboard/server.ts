@@ -19,6 +19,7 @@ import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
 import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { buildPacsFromEnv } from "../sat/timbre/factory.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
+import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
@@ -517,13 +518,44 @@ export function startOnboardServer(
             return;
           }
           try {
-            const body = JSON.parse(await readBody(req)) as FacturarInput;
+            const body = JSON.parse(await readBody(req)) as FacturarInput & {
+              idempotencyKey?: string;
+            };
+            const idempotencyKey =
+              typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
+                ? body.idempotencyKey.trim()
+                : undefined;
+            const idempotencyStore = new FileIdempotencyStore();
+
+            // Idempotencia: si el key ya fue usado, devuelve el resultado guardado.
+            if (idempotencyKey) {
+              const prior = await idempotencyStore.get(idempotencyKey);
+              if (prior) {
+                send(200, {
+                  ok: true,
+                  uuid: prior.uuid,
+                  total: prior.total,
+                  idempotentReplay: true,
+                });
+                return;
+              }
+            }
+
             const fielProvider = new KeychainFielProvider(store, keychain);
             const result = await facturar(body, {
               loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
               pacs: buildPacsFromEnv(),
-              emitidosStore: new FileEmitidosStore(),
+              emitidosStore: new FileEmitidosStore(undefined, cifrado),
             });
+
+            // Guarda el key → uuid ANTES de los pasos best-effort (PDF).
+            if (idempotencyKey) {
+              await idempotencyStore.set(idempotencyKey, {
+                uuid: result.uuid,
+                total: result.extracto.total,
+              });
+            }
+
             // El CFDI ya está timbrado. El PDF es best-effort: si falla NO se
             // lanza (un retry re-timbraría); se reporta pdfError en el 200.
             let pdfBase64: string | null = null;

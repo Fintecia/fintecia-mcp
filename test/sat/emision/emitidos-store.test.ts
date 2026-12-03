@@ -5,7 +5,7 @@ import {
   FileEmitidosStore,
   monthOf,
 } from "../../../src/sat/emision/emitidos-store.js";
-import { cifradoConClave, generateKey } from "../../../src/sat/cifrado.js";
+import { cifradoBinarioLazy, generateKey } from "../../../src/sat/cifrado.js";
 
 describe("monthOf", () => {
   it("deriva YYYY-MM de una fecha ISO-8601", () => {
@@ -79,7 +79,7 @@ describe("FileEmitidosStore con cifrado (issue #230)", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "emitidos-cifrado-"));
-    store = new FileEmitidosStore(dir, cifradoConClave(generateKey()));
+    store = new FileEmitidosStore(dir, cifradoBinarioLazy(async () => generateKey()));
   });
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

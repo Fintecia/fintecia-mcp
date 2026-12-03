@@ -305,6 +305,13 @@ export const TOOLS: ToolDef[] = [
         .describe("Código postal del lugar de expedición."),
       serie: z.string().optional().describe("Serie (opcional)."),
       folio: z.string().optional().describe("Folio (opcional)."),
+      idempotencyKey: z
+        .string()
+        .optional()
+        .describe(
+          "Clave única de idempotencia: si reintentás con la misma clave, no se " +
+            "re-timbra y se devuelve el resultado ya emitido.",
+        ),
     }),
     annotations: { destructiveHint: true },
   },

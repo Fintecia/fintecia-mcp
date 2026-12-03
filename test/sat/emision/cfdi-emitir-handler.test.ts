@@ -5,6 +5,7 @@ import path from "node:path";
 import { createHandlers } from "../../../src/handlers.js";
 import { InMemoryFielProvider } from "../../../src/sat/fielProvider.js";
 import { FileEmitidosStore } from "../../../src/sat/emision/emitidos-store.js";
+import { FileIdempotencyStore } from "../../../src/sat/emision/idempotency.js";
 import type { PacTimbrePort } from "../../../src/sat/timbre/types.js";
 
 // handlers.ts importa `./fiel/fiel.js` (para el razonSocial del cfdi_download),
@@ -160,5 +161,45 @@ describe("cfdi_emitir handler (T10)", () => {
     expect(result.status).toBe("timbre_ok");
     expect(result.uploadStatus).toBe("failed");
     expect(result.uploadError).toBeTruthy();
+  });
+
+  it("replay idempotente: el mismo key no re-timbra", async () => {
+    const fielProvider = new InMemoryFielProvider();
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
+
+    const idemDir = mkdtempSync(path.join(tmpdir(), "idem-handler-"));
+    const idempotencyStore = new FileIdempotencyStore(path.join(idemDir, "idem.json"));
+
+    const fetchFn = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ accepted: 1, rejected: [] }),
+    }));
+
+    const handlers = createHandlers({
+      fielProvider,
+      pacs: [fakePac],
+      emitidosStore: new FileEmitidosStore(dir),
+      idempotencyStore,
+      uploadBaseUrl: "https://api.example",
+      getAuthToken: async () => "token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const key = "idem-key-1";
+    const first = JSON.parse(
+      text(await handlers.get("cfdi_emitir")!({ ...input, idempotencyKey: key })),
+    );
+    const second = JSON.parse(
+      text(await handlers.get("cfdi_emitir")!({ ...input, idempotencyKey: key })),
+    );
+
+    expect(first.uuid).toBe(UUID);
+    expect(second.uuid).toBe(UUID);
+    expect(second.idempotentReplay).toBe(true);
+    // Solo subió el extracto UNA vez (el replay no re-emite).
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    rmSync(idemDir, { recursive: true, force: true });
   });
 });
