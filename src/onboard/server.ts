@@ -496,6 +496,10 @@ export function startOnboardServer(
 
         // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
         if (req.method === "POST" && req.url === "/api/candidates") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
           try {
             const index = new CfdiIndexStore({
               downloadsDir: defaultDownloadsDir(),
