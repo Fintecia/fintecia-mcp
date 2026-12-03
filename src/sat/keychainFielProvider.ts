@@ -20,11 +20,18 @@ export class KeychainFielProvider implements FielProvider {
 
     const password = await this.keychain.get(fielKeychainKey(rfcUpper, tipo));
     if (password === null) {
-      const label = tipo === "csd" ? "CSD" : "e-firma";
+      // El mensaje de la e-firma (FIEL) se mantiene IDÉNTICO al baseline (no
+      // romper output existente); el CSD tiene su propio mensaje.
+      if (tipo === "csd") {
+        throw new Error(
+          `El CSD del RFC ${rfcUpper} está registrado, pero su contraseña no ` +
+            `está en el keyring. Vuelve a correr el onboarding para reingresarla.`,
+        );
+      }
       throw new Error(
-        `La credencial ${label} del RFC ${rfcUpper} está registrada, pero su ` +
-          `contraseña no está en el keyring. Vuelve a correr el onboarding para ` +
-          `reingresarla.`,
+        `La e-firma del RFC ${rfcUpper} está registrada, pero su contraseña no ` +
+          `está en el keyring. Vuelve a correr fintecia_login para reingresarla ` +
+          `(vinculación T1b).`,
       );
     }
 

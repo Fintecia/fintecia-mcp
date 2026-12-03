@@ -7,6 +7,7 @@ import {
 import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { tryServeStatic } from "./static.js";
+import { isLoopbackOrigin } from "./guard.js";
 import {
   CfdiIndexStore,
   defaultDownloadsDir,
@@ -326,6 +327,15 @@ export function startOnboardServer(
           return;
         }
 
+        // Anti-CSRF: rechaza requests con un Origin externo (no-loopback). Un
+        // navegador en una página maliciosa mandaría Origin=http://evil.com a un
+        // POST a 127.0.0.1; el Host check no alcanza (el Host sí es loopback).
+        // Sin Origin (clientes no-navegador, p.ej. el propio MCP), se permite.
+        if (!isLoopbackOrigin(req.headers.origin)) {
+          send(403, { ok: false, error: "forbidden origin" });
+          return;
+        }
+
         // Sirve el build web de Expo (gateway dual) si está configurado. Same-origin
         // con los endpoints de abajo → la webapp hace fetch relativo (/auth, /fiel).
         const webappDist = process.env.FINTECIA_WEBAPP_DIST;
@@ -374,8 +384,14 @@ export function startOnboardServer(
               cerB64: string;
               keyB64: string;
               password: string;
-              tipo?: CredencialTipo;
+              tipo?: unknown;
             };
+            // No coercion silenciosa: solo "fiel" (default) o "csd"; otro valor es
+            // un typo del caller (p.ej. "CSD") que no debe guardarse como e-firma.
+            if (tipo !== undefined && tipo !== "fiel" && tipo !== "csd") {
+              send(400, { ok: false, error: 'invalid tipo (use "fiel" or "csd")' });
+              return;
+            }
             const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
             const cer = decodeFileForFiel(cerB64, 'cert');
             const key = decodeFileForFiel(keyB64, 'key');
@@ -508,12 +524,22 @@ export function startOnboardServer(
               pacs: buildPacsFromEnv(),
               emitidosStore: new FileEmitidosStore(),
             });
-            const pdf = await buildFacturaPdf(result.xmlTimbrado);
+            // El CFDI ya está timbrado. El PDF es best-effort: si falla NO se
+            // lanza (un retry re-timbraría); se reporta pdfError en el 200.
+            let pdfBase64: string | null = null;
+            let pdfError: string | null = null;
+            try {
+              const pdf = await buildFacturaPdf(result.xmlTimbrado);
+              pdfBase64 = pdf.toString("base64");
+            } catch (e) {
+              pdfError = (e as Error).message;
+            }
             send(200, {
               ok: true,
               uuid: result.uuid,
               total: result.extracto.total,
-              pdfBase64: pdf.toString("base64"),
+              pdfBase64,
+              pdfError,
             });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });

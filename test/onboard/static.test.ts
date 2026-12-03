@@ -3,6 +3,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ServerResponse } from "node:http";
 import { resolveDistFile, tryServeStatic } from "../../src/onboard/static.js";
+import { isLoopbackOrigin } from "../../src/onboard/guard.js";
+
+describe("isLoopbackOrigin (anti-CSRF)", () => {
+  it("permite sin Origin (cliente no-navegador)", () => {
+    expect(isLoopbackOrigin(undefined)).toBe(true);
+  });
+
+  it("permite origins loopback", () => {
+    expect(isLoopbackOrigin("http://127.0.0.1:8080")).toBe(true);
+    expect(isLoopbackOrigin("http://localhost:8080")).toBe(true);
+    expect(isLoopbackOrigin("http://[::1]:8080")).toBe(true);
+  });
+
+  it("rechaza un Origin externo (cross-site)", () => {
+    expect(isLoopbackOrigin("http://evil.com")).toBe(false);
+  });
+
+  it("rechaza un Origin inparseable", () => {
+    expect(isLoopbackOrigin("not a url")).toBe(false);
+  });
+});
 
 describe("resolveDistFile", () => {
   it("mapea / → index.html", () => {

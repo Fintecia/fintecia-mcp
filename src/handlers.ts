@@ -448,14 +448,27 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       emitidosStore,
     });
 
-    // T11: PDF de la representación impresa (desde el XML timbrado local).
-    // Se guarda junto al XML (mismo mes/uuid, extensión .pdf, 0600).
-    const pdf = await buildFacturaPdf(result.xmlTimbrado);
-    const pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
-    await writeFile(pdfPath, pdf, { mode: 0o600 });
+    // Post-timbrado: el CFDI YA está sellado y guardado localmente. El PDF y el
+    // upload son best-effort: si fallan NO se lanza (un retry re-timbraría un
+    // segundo CFDI y gastaría otro folio). Se reporta el estado, no se rompe.
+    let pdfPath: string | null = null;
+    let pdfError: string | null = null;
+    try {
+      const pdf = await buildFacturaPdf(result.xmlTimbrado);
+      pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
+      await writeFile(pdfPath, pdf, { mode: 0o600 });
+    } catch (e) {
+      pdfError = (e as Error).message;
+    }
 
-    // S7: el extracto contable se sube al backend (mismo flujo que un descargado).
-    await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
+    let uploadStatus: "ok" | "failed" = "ok";
+    let uploadError: string | null = null;
+    try {
+      await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
+    } catch (e) {
+      uploadStatus = "failed";
+      uploadError = (e as Error).message;
+    }
 
     return json({
       uuid: result.uuid,
@@ -465,6 +478,9 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       total: result.extracto.total,
       localPath: result.localPath,
       pdfPath,
+      pdfError,
+      uploadStatus,
+      uploadError,
     });
   });
 
