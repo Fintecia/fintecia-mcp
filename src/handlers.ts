@@ -467,6 +467,36 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     });
   });
 
+  // ── Catálogo de clientes (FEP #220 S1) → backend /api/v1/mcp/clients ────
+  const clientAction = (
+    input: Record<string, unknown>,
+    action: string,
+  ): Promise<unknown> => {
+    const taxpayerRfc = String(input.taxpayerRfc ?? "");
+    const { taxpayerRfc: _t, action: _a, ...rest } = input;
+    const body: Record<string, unknown> = { action, ...rest };
+    return readClient.read("/api/v1/mcp/clients", taxpayerRfc, body);
+  };
+
+  handlers.set("fintecia_clients", async (input) => {
+    const query = typeof input.query === "string" ? input.query.trim() : "";
+    return json(
+      await clientAction(input, query ? "search" : "list"),
+    );
+  });
+
+  handlers.set("fintecia_client_create", async (input) => {
+    return json(await clientAction(input, "create"));
+  });
+
+  handlers.set("fintecia_client_update", async (input) => {
+    return json(await clientAction(input, "update"));
+  });
+
+  handlers.set("fintecia_client_delete", async (input) => {
+    return json(await clientAction(input, "delete"));
+  });
+
   // Everything else keeps a stub until its task lands.
   for (const name of [] as string[]) {
     if (!handlers.has(name)) handlers.set(name, stub(name));

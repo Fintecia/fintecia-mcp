@@ -13,11 +13,17 @@ describe("tool registry", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  test("exactly the destructive tools: cfdi_download + cfdi_emitir", () => {
+  test("exactly the destructive tools (side-effects)", () => {
     const destructive = TOOLS.filter((t) => t.annotations.destructiveHint).map(
       (t) => t.name,
     );
-    expect(destructive).toEqual(["cfdi_download", "cfdi_emitir"]);
+    expect(destructive).toEqual([
+      "cfdi_download",
+      "cfdi_emitir",
+      "fintecia_client_create",
+      "fintecia_client_update",
+      "fintecia_client_delete",
+    ]);
   });
 
   test("every non-destructive tool is read-only", () => {
@@ -28,7 +34,7 @@ describe("tool registry", () => {
     expect(missingReadOnly).toEqual([]);
   });
 
-  test("registry exposes the 18 expected tools", () => {
-    expect(TOOLS.length).toBe(18);
+  test("registry exposes the 22 expected tools", () => {
+    expect(TOOLS.length).toBe(22);
   });
 });

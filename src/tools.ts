@@ -308,4 +308,60 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { destructiveHint: true },
   },
+
+  // ── Catálogo de clientes (receptores) ──────────────────────────────────
+  {
+    name: "fintecia_clients",
+    description:
+      "List or search the client catalog (receptores de facturas emitidas). " +
+      "Pass a query to search by RFC or razón social; no query lists all. " +
+      "These clients feed the receptor of 'facturar en un clic'.",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      query: z.string().optional().describe("Texto a buscar (RFC o razón social)."),
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "fintecia_client_create",
+    description:
+      "Create a client (receptor) in the catalog. Requires the RFC, razón social, " +
+      "C.P., régimen fiscal del receptor y uso CFDI; emails is optional (for the " +
+      "post-stamp email).",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      rfc: z.string().describe("RFC del receptor."),
+      razonSocial: z.string().describe("Razón social / nombre del receptor."),
+      codigoPostal: z.string().describe("Código postal del receptor."),
+      regimenFiscalReceptor: z.string().describe("Régimen fiscal del receptor (c_RegimenFiscal)."),
+      usoCfdi: z.string().describe("Uso CFDI (c_UsoCFDI)."),
+      emails: z.array(z.string()).optional().describe("Emails para enviar la factura."),
+    }),
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "fintecia_client_update",
+    description:
+      "Update the mutable fields of a client (razonSocial, codigoPostal, " +
+      "regimenFiscalReceptor, usoCfdi, emails).",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      clientId: z.string().describe("ID del cliente a actualizar."),
+      razonSocial: z.string().optional(),
+      codigoPostal: z.string().optional(),
+      regimenFiscalReceptor: z.string().optional(),
+      usoCfdi: z.string().optional(),
+      emails: z.array(z.string()).optional(),
+    }),
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "fintecia_client_delete",
+    description: "Delete a client from the catalog.",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      clientId: z.string().describe("ID del cliente a eliminar."),
+    }),
+    annotations: { destructiveHint: true },
+  },
 ];
