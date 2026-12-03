@@ -9,6 +9,8 @@ import {
 } from "./sat/parse.js";
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
 import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
+import { createAutoDownloadTrigger } from "./sat/autoDownloadTrigger.js";
+import { readAutoDownloadConfig, startAutoDownload } from "./sat/autoDownload.js";
 import {
   InMemoryFielProvider,
   type FielMaterial,
@@ -526,4 +528,28 @@ async function uploadBatch(
     rejected.push(...result.rejected);
   }
   return { accepted, rejected, totalFiles };
+}
+
+/**
+ * Arranca la auto-descarga opt-in (mcp #21) si está habilitada. El trigger
+ * (autoDownloadTrigger.ts) invoca `runDownloadJob` — la descarga real, con la
+ * e-firma local. Un fallo se reporta por telemetry sin detener el loop.
+ */
+export function startAutoDownloadIfEnabled(
+  deps: HandlerDeps,
+  opts: { daysBack?: number } = {},
+): void {
+  const config = readAutoDownloadConfig();
+  if (!config.enabled) {
+    return;
+  }
+  const jobStore = deps.jobStore ?? new InMemoryJobStore();
+  const trigger = createAutoDownloadTrigger(
+    deps,
+    (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
+    opts,
+  );
+  startAutoDownload(config, trigger, {
+    onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }),
+  });
 }
