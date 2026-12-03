@@ -7,6 +7,13 @@ import {
 import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { tryServeStatic } from "./static.js";
+import {
+  CfdiIndexStore,
+  defaultDownloadsDir,
+  defaultIndexFile,
+} from "../fin/cfdiIndex.js";
+import { deriveClientCandidates } from "../fin/clientCandidates.js";
+import type { CifradoBinario } from "../sat/cifrado.js";
 import type { FielStore } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -294,6 +301,7 @@ export function startOnboardServer(
   onAuth: (s: AuthSession) => void = () => {},
   keychain: Keychain = detectKeychain(process.platform),
   onFielLoaded: () => void = () => {},
+  cifrado?: CifradoBinario,
 ): Promise<{ server: Server; url: string }> {
   return new Promise((resolve) => {
     const server = createServer(
@@ -456,6 +464,22 @@ export function startOnboardServer(
             });
             const data = await upstream.json();
             send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+        if (req.method === "POST" && req.url === "/api/candidates") {
+          try {
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            const entries = await index.entries();
+            send(200, { candidates: deriveClientCandidates(entries) });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }
