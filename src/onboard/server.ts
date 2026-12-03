@@ -8,7 +8,7 @@ import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { tryServeStatic } from "./static.js";
 import type { FielStore } from "../fiel/store.js";
-import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL } from "../auth/firebaseConfig.js";
+import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
 import { type Keychain, detectKeychain, fielKeychainKey } from "../keychain/keychain.js";
 import { saveFielPassword } from "../sat/keychainFielProvider.js";
@@ -433,6 +433,31 @@ export function startOnboardServer(
             send(200, { ok: true, rfc: info.rfc, passwordPersisted, keychainError });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Proxy del catálogo de clientes al backend (gateway dual). La webapp le
+        // pega acá (same-origin) y el MCP reenvía con el ID token guardado.
+        if (req.method === "POST" && req.url === "/api/clients") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/clients`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
           }
           return;
         }
