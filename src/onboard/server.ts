@@ -598,7 +598,7 @@ export function startOnboardServer(
                     uuid: result.uuid,
                     xmlTimbrado: result.xmlTimbrado,
                     pdf,
-                    emails: body.receptor.emails ?? [],
+                    receptorRfc: body.receptor.rfc,
                     serie: body.serie ?? "",
                     folio: body.folio ?? "",
                   },

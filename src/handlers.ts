@@ -171,9 +171,6 @@ function toFacturarInput(input: Record<string, unknown>): FacturarInput {
       codigoPostal: String(receptor.codigoPostal),
       regimenFiscalReceptor: String(receptor.regimenFiscalReceptor),
       usoCfdi: String(receptor.usoCfdi),
-      ...(receptor.emails != null
-        ? { emails: (receptor.emails as unknown[]).map((e) => String(e)) }
-        : {}),
     },
     conceptos,
     formaPago: String(input.formaPago),
@@ -505,7 +502,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
             uuid: result.uuid,
             xmlTimbrado: result.xmlTimbrado,
             pdf,
-            emails: factura.receptor.emails ?? [],
+            receptorRfc: factura.receptor.rfc,
             serie: factura.serie ?? "",
             folio: factura.folio ?? "",
           },

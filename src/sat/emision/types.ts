@@ -18,8 +18,6 @@ export interface ReceptorInput {
   codigoPostal: string;
   regimenFiscalReceptor: string;
   usoCfdi: string;
-  /** Emails del receptor para el envío post-timbrado (XML+PDF, S12). Opcional. */
-  emails?: string[];
 }
 
 /**

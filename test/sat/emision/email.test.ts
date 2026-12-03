@@ -8,13 +8,28 @@ const XML = "<cfdi:Comprobante xmlns:cfdi=\"http://www.sat.gob.mx/cfd/4\">x</cfd
 const PDF = Buffer.from("%PDF-1.4 fake pdf");
 const BASE_URL = "https://app.fintecia.com.mx";
 
-function okFetch(): jest.Mock {
-  return jest.fn(async () => ({ ok: true, status: 200 })) as unknown as jest.Mock;
+/** Fetch 200 cuyo body JSON es `body`. */
+function jsonFetch(body: unknown): jest.Mock {
+  return jest.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+  })) as unknown as jest.Mock;
 }
 
 const baseDeps = {
   uploadBaseUrl: BASE_URL,
   getAuthToken: async () => "id-token",
+};
+
+const baseInput = {
+  taxpayerRfc: "ABC831011XYZ",
+  receptorRfc: "AAA010101AAA",
+  uuid: UUID,
+  xmlTimbrado: XML,
+  pdf: PDF,
+  serie: "A",
+  folio: "100",
 };
 
 describe("facturaSubject (T12)", () => {
@@ -28,20 +43,12 @@ describe("facturaSubject (T12)", () => {
 });
 
 describe("sendFacturaEmail (T12)", () => {
-  it("hace POST al backend con body y header correctos", async () => {
-    const fetchFn = okFetch();
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: ["contador@cliente.com", "admin@cliente.com"],
-        serie: "A",
-        folio: "100",
-      },
-      { ...baseDeps, fetchFn: fetchFn as unknown as typeof fetch },
-    );
+  it("hace POST con receptorRfc (sin 'to' ni 'emails') y devuelve 'sent' con {ok:true, sent:true}", async () => {
+    const fetchFn = jsonFetch({ ok: true, sent: true });
+    const result = await sendFacturaEmail(baseInput, {
+      ...baseDeps,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("sent");
     expect(result.emailError).toBeNull();
@@ -55,68 +62,56 @@ describe("sendFacturaEmail (T12)", () => {
 
     const body = JSON.parse(String(init.body));
     expect(body.taxpayerRfc).toBe("ABC831011XYZ");
-    expect(body.to).toEqual(["contador@cliente.com", "admin@cliente.com"]);
+    expect(body.receptorRfc).toBe("AAA010101AAA");
+    expect(body).not.toHaveProperty("to");
+    expect(body).not.toHaveProperty("emails");
     expect(body.subject).toBe(`Factura A-100 · ${UUID}`);
     expect(body.xmlBase64).toBe(Buffer.from(XML, "utf8").toString("base64"));
     expect(body.pdfBase64).toBe(PDF.toString("base64"));
   });
 
-  it("sin uploadBaseUrl → skipped (no lanza, no llama a fetch)", async () => {
-    const fetchFn = okFetch();
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: ["a@b.com"],
-        serie: "A",
-        folio: "1",
-      },
-      { getAuthToken: async () => "id-token", fetchFn: fetchFn as unknown as typeof fetch },
-    );
+  it("{ok:true, sent:false} → skipped (el backend no tenía cliente/emails)", async () => {
+    const fetchFn = jsonFetch({ ok: true, sent: false });
+    const result = await sendFacturaEmail(baseInput, {
+      ...baseDeps,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("skipped");
-    expect(fetchFn).not.toHaveBeenCalled();
+    expect(result.emailError).toBeNull();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
-  it("sin emails → skipped (no lanza, no llama a fetch)", async () => {
-    const fetchFn = okFetch();
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: [],
-        serie: "A",
-        folio: "1",
-      },
-      { ...baseDeps, fetchFn: fetchFn as unknown as typeof fetch },
-    );
+  it("{ok:false, error} → failed (no lanza, reporta el error del backend)", async () => {
+    const fetchFn = jsonFetch({ ok: false, error: "cliente sin email" });
+    const result = await sendFacturaEmail(baseInput, {
+      ...baseDeps,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    expect(result.emailStatus).toBe("failed");
+    expect(result.emailError).toBe("cliente sin email");
+  });
+
+  it("sin uploadBaseUrl → skipped (no lanza, no llama a fetch)", async () => {
+    const fetchFn = jsonFetch({ ok: true, sent: true });
+    const result = await sendFacturaEmail(baseInput, {
+      getAuthToken: async () => "id-token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("skipped");
+    expect(result.emailError).toBeNull();
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("sin idToken → skipped (no lanza, no llama a fetch)", async () => {
-    const fetchFn = okFetch();
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: ["a@b.com"],
-        serie: "A",
-        folio: "1",
-      },
-      {
-        uploadBaseUrl: BASE_URL,
-        getAuthToken: async () => null,
-        fetchFn: fetchFn as unknown as typeof fetch,
-      },
-    );
+    const fetchFn = jsonFetch({ ok: true, sent: true });
+    const result = await sendFacturaEmail(baseInput, {
+      uploadBaseUrl: BASE_URL,
+      getAuthToken: async () => null,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("skipped");
     expect(result.emailError).toBe("No autenticado: falta el idToken (fintecia_login)");
@@ -127,37 +122,21 @@ describe("sendFacturaEmail (T12)", () => {
     const fetchFn = jest.fn(async () => {
       throw new Error("ECONNREFUSED");
     });
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: ["a@b.com"],
-        serie: "A",
-        folio: "1",
-      },
-      { ...baseDeps, fetchFn: fetchFn as unknown as typeof fetch },
-    );
+    const result = await sendFacturaEmail(baseInput, {
+      ...baseDeps,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("failed");
     expect(result.emailError).toBe("ECONNREFUSED");
   });
 
-  it("respuesta no-ok → failed (no lanza)", async () => {
+  it("respuesta no-ok (HTTP) → failed (no lanza)", async () => {
     const fetchFn = jest.fn(async () => ({ ok: false, status: 422 }));
-    const result = await sendFacturaEmail(
-      {
-        taxpayerRfc: "ABC831011XYZ",
-        uuid: UUID,
-        xmlTimbrado: XML,
-        pdf: PDF,
-        emails: ["a@b.com"],
-        serie: "A",
-        folio: "1",
-      },
-      { ...baseDeps, fetchFn: fetchFn as unknown as typeof fetch },
-    );
+    const result = await sendFacturaEmail(baseInput, {
+      ...baseDeps,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
 
     expect(result.emailStatus).toBe("failed");
     expect(result.emailError).toContain("422");
