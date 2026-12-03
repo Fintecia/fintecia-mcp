@@ -40,12 +40,11 @@ import {
 import { buildFacturaPdf } from "./sat/emision/pdf.js";
 import { sendFacturaEmail, type EmailStatus } from "./sat/emision/email.js";
 import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
-import { buildPacsFromEnv } from "./sat/timbre/factory.js";
+import { makeStampViaBackend } from "./sat/emision/stamp-client.js";
 import {
   FileEmitidosStore,
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
-import type { PacTimbrePort } from "./sat/timbre/types.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -107,8 +106,6 @@ export interface HandlerDeps {
   cfdiIndexFile?: string;
   /** Cifrado en reposo de los zips (issue #230). Opcional; sin él, texto plano. */
   cifradoBinario?: CifradoBinario;
-  /** PACs de timbrado (FEP #220 T6). Default: `buildPacsFromEnv()`. */
-  pacs?: PacTimbrePort[];
   /** Store local de emitidos (FEP #220 T7). Default: `FileEmitidosStore`. */
   emitidosStore?: EmitidosStore;
   /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
@@ -441,7 +438,6 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
     const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
-    const pacs = deps.pacs ?? buildPacsFromEnv();
     const idempotencyStore = deps.idempotencyStore ?? new FileIdempotencyStore();
     const idempotencyKey =
       typeof input.idempotencyKey === "string" && input.idempotencyKey.trim() !== ""
@@ -464,7 +460,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
     const result = await facturar(factura, {
       loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
-      pacs,
+      stamp: makeStampViaBackend({
+        baseUrl: deps.uploadBaseUrl ?? "",
+        taxpayerRfc: factura.emisorRfc,
+        getAuthToken: deps.getAuthToken ?? (async () => null),
+        fetchFn: deps.fetchFn,
+      }),
       emitidosStore,
     });
 

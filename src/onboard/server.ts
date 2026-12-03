@@ -19,7 +19,7 @@ import type { CifradoBinario } from "../sat/cifrado.js";
 import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
 import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
-import { buildPacsFromEnv } from "../sat/timbre/factory.js";
+import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
@@ -525,7 +525,8 @@ export function startOnboardServer(
         }
 
         // Emisión "facturar en un clic" (gateway dual). El MCP firma local (CSD),
-        // timbra (PAC), guarda local y devuelve el UUID + PDF (base64).
+        // sube el XML sellado y el backend timbra, guarda local y devuelve el
+        // UUID + PDF (base64).
         if (req.method === "POST" && req.url === "/api/emitir") {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
@@ -562,7 +563,11 @@ export function startOnboardServer(
             const fielProvider = new KeychainFielProvider(store, keychain);
             const result = await facturar(body, {
               loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
-              pacs: buildPacsFromEnv(),
+              stamp: makeStampViaBackend({
+                baseUrl: API_BASE_URL,
+                taxpayerRfc: body.emisorRfc,
+                getAuthToken: async () => session.idToken,
+              }),
               emitidosStore: new FileEmitidosStore(undefined, cifrado),
             });
 

@@ -6,7 +6,6 @@ import { createHandlers } from "../../../src/handlers.js";
 import { InMemoryFielProvider } from "../../../src/sat/fielProvider.js";
 import { FileEmitidosStore } from "../../../src/sat/emision/emitidos-store.js";
 import { FileIdempotencyStore } from "../../../src/sat/emision/idempotency.js";
-import type { PacTimbrePort } from "../../../src/sat/timbre/types.js";
 
 // handlers.ts importa `./fiel/fiel.js` (para el razonSocial del cfdi_download),
 // que arrastra nodecfdi (ESM-only). Lo stubeamos igual que fin/handlers.test.ts.
@@ -23,16 +22,39 @@ const XML_TIMBRADO = readFileSync(
 const UUID = "6128396f-c09b-4ec6-8697-43d6e6ec1e51";
 const RFC = "ABC831011XYZ"; // RFC real del fiel.cer de test
 
-const fakePac: PacTimbrePort = {
-  name: "fake",
-  costPerTimbre: 1,
-  async ping() {
-    return { healthy: true, latencyMs: 1, checkedAt: new Date() };
-  },
-  async stamp() {
-    return { uuid: UUID, xmlTimbrado: XML_TIMBRADO };
-  },
-};
+// Mock del fetch que distingue el POST de timbre (stamp, vía backend) del POST
+// de upload del extracto. En el flujo `cfdi_emitir` el stamp va primero.
+function makeFetchFn(opts: { uploadFails?: boolean } = {}): jest.Mock {
+  return jest.fn(async (url: unknown) => {
+    const u = String(url);
+    if (u.endsWith("/api/v1/mcp/stamp")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          uuid: UUID,
+          xmlBase64: Buffer.from(XML_TIMBRADO, "utf8").toString("base64"),
+        }),
+      } as unknown as Response;
+    }
+    if (u.endsWith("/api/v1/mcp/send-invoice-email")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, sent: true }),
+      } as unknown as Response;
+    }
+    if (opts.uploadFails) {
+      throw new Error("network down");
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ accepted: 1, rejected: [] }),
+    } as unknown as Response;
+  });
+}
 
 const input = {
   emisorRfc: RFC,
@@ -81,16 +103,10 @@ describe("cfdi_emitir handler (T10)", () => {
     const fielProvider = new InMemoryFielProvider();
     fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
 
-    const fetchFn = jest.fn(async (url: unknown) => {
-      if (String(url).endsWith("/send-invoice-email")) {
-        return { ok: true, status: 200, json: async () => ({ ok: true, sent: true }) };
-      }
-      return { ok: true, status: 200, json: async () => ({ accepted: 1, rejected: [] }) };
-    });
+    const fetchFn = makeFetchFn();
 
     const handlers = createHandlers({
       fielProvider,
-      pacs: [fakePac],
       emitidosStore: new FileEmitidosStore(dir),
       uploadBaseUrl: "https://api.example",
       getAuthToken: async () => "token",
@@ -110,11 +126,27 @@ describe("cfdi_emitir handler (T10)", () => {
     const pdfBytes = await readFile(result.pdfPath);
     expect(pdfBytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
 
-    // El extracto se subió al backend y el email post-timbrado se intentó.
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    // Tres llamadas: timbre (stamp vía backend) → email post-timbrado → upload.
+    expect(fetchFn).toHaveBeenCalledTimes(3);
 
-    // Paso 1 (email, va ANTES del upload): pasa receptorRfc, no emails.
-    const [emailUrl, emailInit] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    // 1) Stamp: POST /api/v1/mcp/stamp con taxpayerRfc + xmlBase64 del SELLADO.
+    const [stampUrl, stampInit] = fetchFn.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(stampUrl).toBe("https://api.example/api/v1/mcp/stamp");
+    expect(stampInit.headers).toMatchObject({ authorization: "Bearer token" });
+    const stampBody = JSON.parse(String(stampInit.body)) as {
+      taxpayerRfc: string;
+      xmlBase64: string;
+    };
+    expect(stampBody.taxpayerRfc).toBe(RFC);
+    expect(Buffer.from(stampBody.xmlBase64, "base64").toString("utf8")).toContain(
+      'Sello="',
+    );
+
+    // 2) Email: POST /api/v1/mcp/send-invoice-email con receptorRfc (no emails).
+    const [emailUrl, emailInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
     expect(emailUrl).toBe("https://api.example/api/v1/mcp/send-invoice-email");
     expect(result.emailStatus).toBe("sent");
     expect(JSON.parse(String(emailInit.body))).toMatchObject({
@@ -122,8 +154,8 @@ describe("cfdi_emitir handler (T10)", () => {
       receptorRfc: "AAA010101AAA",
     });
 
-    // Paso 2 (upload del extracto): una sola vez.
-    const [uploadUrl, uploadInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+    // 3) Upload del extracto (una sola vez).
+    const [uploadUrl, uploadInit] = fetchFn.mock.calls[2] as unknown as [string, RequestInit];
     expect(uploadUrl).toBe("https://api.example/api/v1/mcp/cfdi/upload");
     expect(uploadInit.headers).toMatchObject({ authorization: "Bearer token" });
     expect(JSON.parse(String(uploadInit.body))).toMatchObject({
@@ -136,7 +168,6 @@ describe("cfdi_emitir handler (T10)", () => {
     const fetchFn = jest.fn();
     const handlers = createHandlers({
       fielProvider: new InMemoryFielProvider(), // vacío
-      pacs: [fakePac],
       emitidosStore: new FileEmitidosStore(dir),
       uploadBaseUrl: "https://api.example",
       getAuthToken: async () => "token",
@@ -153,13 +184,11 @@ describe("cfdi_emitir handler (T10)", () => {
     const fielProvider = new InMemoryFielProvider();
     fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
 
-    const fetchFn = jest.fn(async () => {
-      throw new Error("network down");
-    });
+    // El stamp responde OK (vía backend) pero el upload del extracto falla.
+    const fetchFn = makeFetchFn({ uploadFails: true });
 
     const handlers = createHandlers({
       fielProvider,
-      pacs: [fakePac],
       emitidosStore: new FileEmitidosStore(dir),
       uploadBaseUrl: "https://api.example",
       getAuthToken: async () => "token",
@@ -182,15 +211,10 @@ describe("cfdi_emitir handler (T10)", () => {
     const idemDir = mkdtempSync(path.join(tmpdir(), "idem-handler-"));
     const idempotencyStore = new FileIdempotencyStore(path.join(idemDir, "idem.json"));
 
-    const fetchFn = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ accepted: 1, rejected: [] }),
-    }));
+    const fetchFn = makeFetchFn();
 
     const handlers = createHandlers({
       fielProvider,
-      pacs: [fakePac],
       emitidosStore: new FileEmitidosStore(dir),
       idempotencyStore,
       uploadBaseUrl: "https://api.example",
@@ -209,8 +233,8 @@ describe("cfdi_emitir handler (T10)", () => {
     expect(first.uuid).toBe(UUID);
     expect(second.uuid).toBe(UUID);
     expect(second.idempotentReplay).toBe(true);
-    // Solo subió el extracto UNA vez y el email UNA vez (el replay no re-emite).
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    // Solo timbró + envió email + subió el extracto UNA vez (el replay no re-emite).
+    expect(fetchFn).toHaveBeenCalledTimes(3);
 
     rmSync(idemDir, { recursive: true, force: true });
   });

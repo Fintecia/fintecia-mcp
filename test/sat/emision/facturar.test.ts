@@ -8,7 +8,6 @@ import {
   type FacturarInput,
 } from "../../../src/sat/emision/facturar.js";
 import { FileEmitidosStore } from "../../../src/sat/emision/emitidos-store.js";
-import type { PacTimbrePort } from "../../../src/sat/timbre/types.js";
 import type { FielMaterial } from "../../../src/sat/fielProvider.js";
 
 // Fixture CSD/FIEL de test (PKCS#8 PEM sin password) — ejercita el crypto real.
@@ -69,17 +68,10 @@ const input: FacturarInput = {
   folio: "1",
 };
 
-function fakePac(onStamp?: (xmlSellado: string) => void): PacTimbrePort {
-  return {
-    name: "fake",
-    costPerTimbre: 1,
-    async ping() {
-      return { healthy: true, latencyMs: 1, checkedAt: new Date() };
-    },
-    async stamp(xmlSellado: string) {
-      onStamp?.(xmlSellado);
-      return { uuid: FIXTURE_UUID, xmlTimbrado: XML_TIMBRADO };
-    },
+function fakeStamp(onStamp?: (xmlSellado: string) => void) {
+  return async (xmlSellado: string) => {
+    onStamp?.(xmlSellado);
+    return { uuid: FIXTURE_UUID, xmlTimbrado: XML_TIMBRADO };
   };
 }
 
@@ -114,7 +106,7 @@ describe("facturar (T10, flujo compuesto)", () => {
         loadedTipo = tipo;
         return material;
       },
-      pacs: [fakePac((xml) => (stamped = xml))],
+      stamp: fakeStamp((xml) => (stamped = xml)),
       emitidosStore: store,
       now: () => new Date(2026, 11, 3, 9, 5, 7),
     });
@@ -143,30 +135,23 @@ describe("facturar (T10, flujo compuesto)", () => {
     await expect(
       facturar(input, {
         loadFiel: async () => null,
-        pacs: [fakePac()],
+        stamp: fakeStamp(),
         emitidosStore: store,
       }),
     ).rejects.toThrow(/No hay CSD registrado/);
   });
 
-  it("lanza si todos los PAC fallan (failover exhausto)", async () => {
-    const failingPac: PacTimbrePort = {
-      name: "failing",
-      costPerTimbre: 1,
-      async ping() {
-        return { healthy: true, latencyMs: 1, checkedAt: new Date() };
-      },
-      async stamp() {
-        throw new Error("PAC down");
-      },
+  it("lanza si el stamp falla (propaga el error del backend)", async () => {
+    const failingStamp = async () => {
+      throw new Error("stamp down");
     };
 
     await expect(
       facturar(input, {
         loadFiel: async () => material,
-        pacs: [failingPac],
+        stamp: failingStamp,
         emitidosStore: store,
       }),
-    ).rejects.toThrow(/Timbre falló en todos los PAC/);
+    ).rejects.toThrow(/stamp down/);
   });
 });
