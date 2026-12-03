@@ -1,0 +1,132 @@
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createHandlers } from "../../../src/handlers.js";
+import { InMemoryFielProvider } from "../../../src/sat/fielProvider.js";
+import { FileEmitidosStore } from "../../../src/sat/emision/emitidos-store.js";
+import type { PacTimbrePort } from "../../../src/sat/timbre/types.js";
+
+// handlers.ts importa `./fiel/fiel.js` (para el razonSocial del cfdi_download),
+// que arrastra nodecfdi (ESM-only). Lo stubeamos igual que fin/handlers.test.ts.
+jest.mock("../../../src/fiel/fiel.js", () => ({
+  extractRazonSocial: () => null,
+}));
+
+const CER = readFileSync(path.resolve("test/fixtures/fiel.cer"), "utf8");
+const KEY = readFileSync(path.resolve("test/fixtures/fiel.key"), "utf8");
+const XML_TIMBRADO = readFileSync(
+  path.resolve("test/fixtures/cfdi-ingreso-40.xml"),
+  "utf8",
+);
+const UUID = "6128396f-c09b-4ec6-8697-43d6e6ec1e51";
+const RFC = "ABC831011XYZ"; // RFC real del fiel.cer de test
+
+const fakePac: PacTimbrePort = {
+  name: "fake",
+  costPerTimbre: 1,
+  async ping() {
+    return { healthy: true, latencyMs: 1, checkedAt: new Date() };
+  },
+  async stamp() {
+    return { uuid: UUID, xmlTimbrado: XML_TIMBRADO };
+  },
+};
+
+const input = {
+  emisorRfc: RFC,
+  emisorRegimenFiscal: "601",
+  receptor: {
+    rfc: "AAA010101AAA",
+    nombre: "CLIENTE SA DE CV",
+    codigoPostal: "97000",
+    regimenFiscalReceptor: "601",
+    usoCfdi: "G03",
+  },
+  conceptos: [
+    {
+      claveProdServ: "84111500",
+      cantidad: 2,
+      claveUnidad: "E48",
+      descripcion: "Servicio de desarrollo",
+      valorUnitario: 1000,
+      objetoImp: "02",
+      traslados: [
+        { impuesto: "002", tipoFactor: "Tasa", tasaOCuota: 0.16, base: 2000, importe: 320 },
+      ],
+    },
+  ],
+  formaPago: "03",
+  metodoPago: "PUE",
+  moneda: "MXN",
+  exportacion: "01",
+  lugarExpedicion: "97000",
+};
+
+function text(result: { content: Array<{ type: string; text: string }> }): string {
+  return result.content[0].text;
+}
+
+describe("cfdi_emitir handler (T10)", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "emitir-handler-"));
+  });
+
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("emite, sube el extracto y devuelve uuid + status", async () => {
+    const fielProvider = new InMemoryFielProvider();
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" });
+
+    const fetchFn = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ accepted: 1, rejected: [] }),
+    }));
+
+    const handlers = createHandlers({
+      fielProvider,
+      pacs: [fakePac],
+      emitidosStore: new FileEmitidosStore(dir),
+      uploadBaseUrl: "https://api.example",
+      getAuthToken: async () => "token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const result = JSON.parse(text(await handlers.get("cfdi_emitir")!(input)));
+
+    expect(result.uuid).toBe(UUID);
+    expect(result.status).toBe("timbre_ok");
+    expect(result.emisorRfc).toBe(RFC);
+    expect(result.receptorRfc).toBe("AAA010101AAA");
+    expect(result.total).toBe(2171.2);
+
+    // El extracto se subió al backend (una sola vez).
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.example/api/v1/mcp/cfdi/upload");
+    expect(init.headers).toMatchObject({ authorization: "Bearer token" });
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      taxpayerRfc: RFC,
+      cfdis: [{ emisorRfc: "XAXX010101000" }],
+    });
+  });
+
+  it("lanza si no hay CSD registrado (no sube nada)", async () => {
+    const fetchFn = jest.fn();
+    const handlers = createHandlers({
+      fielProvider: new InMemoryFielProvider(), // vacío
+      pacs: [fakePac],
+      emitidosStore: new FileEmitidosStore(dir),
+      uploadBaseUrl: "https://api.example",
+      getAuthToken: async () => "token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await expect(handlers.get("cfdi_emitir")!(input)).rejects.toThrow(
+      /No hay CSD\/FIEL registrado/,
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});

@@ -31,6 +31,16 @@ import {
   defaultIndexFile,
 } from "./fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
+import {
+  facturar,
+  type FacturarInput,
+} from "./sat/emision/facturar.js";
+import { buildPacsFromEnv } from "./sat/timbre/factory.js";
+import {
+  FileEmitidosStore,
+  type EmitidosStore,
+} from "./sat/emision/emitidos-store.js";
+import type { PacTimbrePort } from "./sat/timbre/types.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -92,6 +102,10 @@ export interface HandlerDeps {
   cfdiIndexFile?: string;
   /** Cifrado en reposo de los zips (issue #230). Opcional; sin él, texto plano. */
   cifradoBinario?: CifradoBinario;
+  /** PACs de timbrado (FEP #220 T6). Default: `buildPacsFromEnv()`. */
+  pacs?: PacTimbrePort[];
+  /** Store local de emitidos (FEP #220 T7). Default: `FileEmitidosStore`. */
+  emitidosStore?: EmitidosStore;
 }
 
 function stub(name: string): ToolHandler {
@@ -111,6 +125,77 @@ function text(value: string): ToolResult {
 
 function json(value: unknown): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+}
+
+/**
+ * Mapea el input crudo del tool `cfdi_emitir` (ya validado por el zod del
+ * `inputSchema`) al `FacturarInput` tipado. Los `traslados` son opcionales y
+ * las fracciones pueden ser null (Exento).
+ */
+function toFacturarInput(input: Record<string, unknown>): FacturarInput {
+  const receptor = input.receptor as Record<string, unknown>;
+  const conceptos = (input.conceptos as Array<Record<string, unknown>>).map(
+    (c) => {
+      const traslados = c.traslados as Array<Record<string, unknown>> | undefined;
+      return {
+        claveProdServ: String(c.claveProdServ),
+        cantidad: Number(c.cantidad),
+        claveUnidad: String(c.claveUnidad),
+        descripcion: String(c.descripcion),
+        valorUnitario: Number(c.valorUnitario),
+        objetoImp: String(c.objetoImp),
+        traslados: traslados?.map((t) => ({
+          impuesto: String(t.impuesto),
+          tipoFactor: t.tipoFactor as "Tasa" | "Cuota" | "Exento",
+          tasaOCuota: t.tasaOCuota == null ? null : Number(t.tasaOCuota),
+          base: Number(t.base),
+          importe: Number(t.importe),
+        })),
+      };
+    },
+  );
+
+  return {
+    emisorRfc: String(input.emisorRfc),
+    emisorRegimenFiscal: String(input.emisorRegimenFiscal),
+    receptor: {
+      rfc: String(receptor.rfc),
+      nombre: String(receptor.nombre),
+      codigoPostal: String(receptor.codigoPostal),
+      regimenFiscalReceptor: String(receptor.regimenFiscalReceptor),
+      usoCfdi: String(receptor.usoCfdi),
+    },
+    conceptos,
+    formaPago: String(input.formaPago),
+    metodoPago: input.metodoPago as "PUE" | "PPD",
+    moneda: String(input.moneda),
+    exportacion: String(input.exportacion),
+    lugarExpedicion: String(input.lugarExpedicion),
+    ...(input.serie != null ? { serie: String(input.serie) } : {}),
+    ...(input.folio != null ? { folio: String(input.folio) } : {}),
+  };
+}
+
+/**
+ * Sube el extracto contable del CFDI emitido al backend (S7: mismo flujo que
+ * un descargado, `cfdiToEntry`). Sin `uploadBaseUrl` (dev/test) es un no-op.
+ */
+async function uploadEmitidoExtracto(
+  deps: HandlerDeps,
+  taxpayerRfc: string,
+  extracto: unknown,
+): Promise<void> {
+  if (!deps.uploadBaseUrl) return;
+  const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
+  if (!idToken) {
+    throw new Error("No autenticado: falta el idToken (fintecia_login)");
+  }
+  const client = new UploadClient({
+    baseUrl: deps.uploadBaseUrl,
+    idToken,
+    fetchFn: deps.fetchFn,
+  });
+  await client.uploadExtractos({ taxpayerRfc, cfdis: [extracto] });
 }
 
 export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler> {
@@ -344,6 +429,33 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("fintecia_deductibility", async (input) => {
     const taxpayerRfc = String(input.taxpayerRfc ?? "");
     return json(await readClient.read("/api/v1/mcp/deductibility", taxpayerRfc));
+  });
+
+  handlers.set("cfdi_emitir", async (input) => {
+    const factura = toFacturarInput(input);
+    // Cifrado-at-rest del store de emitidos (issue #230): el `FileEmitidosStore`
+    // acepta un `Cifrado` (texto, sync), pero la clave vive en el keychain
+    // (async). Falta un adaptador texto-lazy; por ahora queda con 0700/0600.
+    const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore();
+    const pacs = deps.pacs ?? buildPacsFromEnv();
+
+    const result = await facturar(factura, {
+      loadFiel: (rfc) => fielProvider.load(rfc),
+      pacs,
+      emitidosStore,
+    });
+
+    // S7: el extracto contable se sube al backend (mismo flujo que un descargado).
+    await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
+
+    return json({
+      uuid: result.uuid,
+      status: "timbre_ok",
+      emisorRfc: factura.emisorRfc,
+      receptorRfc: factura.receptor.rfc,
+      total: result.extracto.total,
+      localPath: result.localPath,
+    });
   });
 
   // Everything else keeps a stub until its task lands.

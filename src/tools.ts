@@ -243,4 +243,69 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { readOnlyHint: true },
   },
+
+  // ── Emisión (BYO-CSD, local) ────────────────────────────────────────────
+  {
+    name: "cfdi_emitir",
+    description:
+      "Emit a CFDI 4.0 (ingreso) 'en un clic': sign with the LOCAL CSD, stamp via " +
+      "a PAC (health/cost router), save the stamped XML locally, and upload the " +
+      "accounting extract to Fintecia (cfdiToEntry). The .key never leaves the " +
+      "machine. Collect ALL invoice data from the user first (receptor, conceptos, " +
+      "forma/método de pago, uso CFDI…). If pre-stamp validation fails, it does " +
+      "NOT stamp (no folio spent).",
+    inputSchema: z.object({
+      emisorRfc: z
+        .string()
+        .describe("RFC de la e-firma/CSD local a usar para firmar (clave del FielProvider)."),
+      emisorRegimenFiscal: z
+        .string()
+        .describe("Régimen fiscal del emisor (catálogo c_RegimenFiscal)."),
+      receptor: z.object({
+        rfc: z.string().describe("RFC del receptor."),
+        nombre: z.string().describe("Nombre/razón social del receptor."),
+        codigoPostal: z.string().describe("Código postal del receptor."),
+        regimenFiscalReceptor: z
+          .string()
+          .describe("Régimen fiscal del receptor (c_RegimenFiscal)."),
+        usoCfdi: z.string().describe("Uso del CFDI (catálogo c_UsoCFDI)."),
+      }),
+      conceptos: z
+        .array(
+          z.object({
+            claveProdServ: z.string().describe("Clave del catálogo c_ClaveProdServ."),
+            cantidad: z.number().describe("Cantidad."),
+            claveUnidad: z.string().describe("Clave de unidad (c_ClaveUnidad)."),
+            descripcion: z.string().describe("Descripción del concepto."),
+            valorUnitario: z.number().describe("Valor unitario (MXN)."),
+            objetoImp: z.string().describe("Objeto del impuesto (c_ObjetoImp: 01/02/03)."),
+            traslados: z
+              .array(
+                z.object({
+                  impuesto: z.string().describe('"002" IVA, "001" ISR.'),
+                  tipoFactor: z.enum(["Tasa", "Cuota", "Exento"]),
+                  tasaOCuota: z
+                    .number()
+                    .nullable()
+                    .describe("Fracción (0.16 = 16%). Null para Exento."),
+                  base: z.number().describe("Base gravable."),
+                  importe: z.number().describe("Importe del impuesto."),
+                }),
+              )
+              .optional(),
+          }),
+        )
+        .describe("Conceptos de la factura."),
+      formaPago: z.string().describe("Forma de pago (catálogo c_FormaPago)."),
+      metodoPago: z.enum(["PUE", "PPD"]).describe("Método de pago."),
+      moneda: z.string().describe("Moneda (ej. MXN)."),
+      exportacion: z.string().describe("Clave de exportación (c_Exportacion)."),
+      lugarExpedicion: z
+        .string()
+        .describe("Código postal del lugar de expedición."),
+      serie: z.string().optional().describe("Serie (opcional)."),
+      folio: z.string().optional().describe("Folio (opcional)."),
+    }),
+    annotations: { destructiveHint: true },
+  },
 ];

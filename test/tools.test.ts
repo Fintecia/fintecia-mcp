@@ -3,7 +3,7 @@ import { TOOLS } from "../src/tools.js";
 /**
  * Guard for the tool-registry invariants (odd/tasks/mcp-local.md):
  * - unique tool names (a duplicate would shadow a tool silently);
- * - exactly one destructive tool (`cfdi_download` — the only side-effect);
+ * - exactly the destructive tools (`cfdi_download` + `cfdi_emitir` — the side-effects);
  * - every other tool is read-only (matches the Claude Directory annotations).
  */
 
@@ -13,11 +13,11 @@ describe("tool registry", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  test("exactly one destructive tool: cfdi_download", () => {
+  test("exactly the destructive tools: cfdi_download + cfdi_emitir", () => {
     const destructive = TOOLS.filter((t) => t.annotations.destructiveHint).map(
       (t) => t.name,
     );
-    expect(destructive).toEqual(["cfdi_download"]);
+    expect(destructive).toEqual(["cfdi_download", "cfdi_emitir"]);
   });
 
   test("every non-destructive tool is read-only", () => {
@@ -28,7 +28,7 @@ describe("tool registry", () => {
     expect(missingReadOnly).toEqual([]);
   });
 
-  test("registry exposes the 17 expected tools", () => {
-    expect(TOOLS.length).toBe(17);
+  test("registry exposes the 18 expected tools", () => {
+    expect(TOOLS.length).toBe(18);
   });
 });
