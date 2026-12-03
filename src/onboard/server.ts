@@ -8,6 +8,7 @@ import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { tryServeStatic } from "./static.js";
 import { isLoopbackOrigin } from "./guard.js";
+import { RateLimiter } from "./ratelimit.js";
 import {
   CfdiIndexStore,
   defaultDownloadsDir,
@@ -311,6 +312,10 @@ export function startOnboardServer(
   cifrado?: CifradoBinario,
 ): Promise<{ server: Server; url: string }> {
   return new Promise((resolve) => {
+    // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
+    // ya está aislado por Host + Origin + session).
+    const emitirLimiter = new RateLimiter(30, 60 * 60 * 1000); // 30/hora
+    const fielLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
     const server = createServer(
       async (req: IncomingMessage, res: ServerResponse) => {
         const send = (status: number, body: unknown) => {
@@ -378,6 +383,10 @@ export function startOnboardServer(
         if (req.method === "POST" && req.url === "/fiel") {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (!fielLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
             return;
           }
           try {
@@ -519,6 +528,10 @@ export function startOnboardServer(
         if (req.method === "POST" && req.url === "/api/emitir") {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (!emitirLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
             return;
           }
           try {
