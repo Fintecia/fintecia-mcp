@@ -9,6 +9,7 @@ import {
 } from "./sat/parse.js";
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
 import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
+import type { CifradoBinario } from "./sat/cifrado.js";
 import {
   InMemoryFielProvider,
   type FielMaterial,
@@ -87,6 +88,8 @@ export interface HandlerDeps {
   cfdiLocalDir?: string;
   /** Local CFDI metadata index file (T4). Defaults to ~/.fintecia/mcp/cfdi-index.json. */
   cfdiIndexFile?: string;
+  /** Cifrado en reposo de los zips (issue #230). Opcional; sin él, texto plano. */
+  cifradoBinario?: CifradoBinario;
 }
 
 function stub(name: string): ToolHandler {
@@ -260,6 +263,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   const cfdiIndex = new CfdiIndexStore({
     downloadsDir: cfdiDownloadsDir,
     indexFile: deps.cfdiIndexFile ?? defaultIndexFile(),
+    cifrado: deps.cifradoBinario,
   });
 
   handlers.set("cfdi_local_search", async (input) => {
@@ -280,7 +284,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     if (!entry) {
       throw new Error(`CFDI no encontrado en los zips locales: ${uuid}`);
     }
-    return text(await readCfdiXml(cfdiDownloadsDir, entry));
+    return text(await readCfdiXml(cfdiDownloadsDir, entry, deps.cifradoBinario));
   });
 
   handlers.set("fintecia_efirmas", async () => {
@@ -385,7 +389,8 @@ async function runDownloadJob(
     }
   }
 
-  const artifactStore = deps.artifactStore ?? new FileDownloadArtifactStore();
+  const artifactStore =
+    deps.artifactStore ?? new FileDownloadArtifactStore(undefined, deps.cifradoBinario);
   const requestKey = buildRequestKey(args.rfc, args.desde, args.hasta);
 
   const tipos: DescargaTipo[] =

@@ -13,6 +13,8 @@ import { FileFielStore } from "./fiel/store.js";
 import { startOnboardServer } from "./onboard/server.js";
 import { detectKeychain, fielKeychainKey } from "./keychain/keychain.js";
 import { KeychainFielProvider } from "./sat/keychainFielProvider.js";
+import { KeychainCifradoKey } from "./sat/cifradoKey.js";
+import { cifradoBinarioLazy } from "./sat/cifrado.js";
 import { API_BASE_URL, FIREBASE_WEB_CONFIG } from "./auth/firebaseConfig.js";
 
 // Versión del servidor: leída de package.json (fuente única), no hardcodeada.
@@ -47,6 +49,10 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   const fielStore = new FileFielStore();
   const keychain = detectKeychain(process.platform);
   const fielProvider = new KeychainFielProvider(fielStore, keychain);
+  // Cifrado en reposo (issue #230): clave lazy en el keychain del SO.
+  const cifradoBinario = cifradoBinarioLazy(() =>
+    new KeychainCifradoKey(keychain).getKey(),
+  );
 
   // Telemetry opt-out (product decision, flujo-adquisicion.md §3c): default ON.
   // `FINTECIA_TELEMETRY=off|0` disables it (anonymous events are never sent).
@@ -72,6 +78,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     uploadBaseUrl: API_BASE_URL,
     getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
     emit: (event, data) => telemetry.emit(event, data),
+    cifradoBinario,
     listEfirmas: async () => {
       const rfcs = await fielStore.list();
       return Promise.all(
