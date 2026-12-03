@@ -30,4 +30,16 @@ describe("buildFacturaPdf (T11)", () => {
     // Trailer del PDF presente (marca de cierre).
     expect(pdf.toString("latin1")).toContain("%%EOF");
   });
+
+  it("acepta branding (color de marca + logo PNG) y sigue generando un PDF válido", async () => {
+    const png1x1 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const pdf = await buildFacturaPdf(xml, {
+      brandColor: "#FF0000",
+      logoBase64: png1x1,
+      logoMime: "image/png",
+    });
+    expect(pdf.subarray(0, 4).toString("ascii")).toBe("%PDF");
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
 });

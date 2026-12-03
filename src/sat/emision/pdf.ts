@@ -46,8 +46,34 @@ const PAGE_W = 612;
 const PAGE_H = 792;
 const MARGIN = 48;
 
-export async function buildFacturaPdf(xmlTimbrado: string): Promise<Buffer> {
+/** Personalización de la representación impresa (logo + color de marca). */
+export interface PdfBranding {
+  /** Color de marca en hex (ej. "#0B57D0"). Default: azul corporativo. */
+  brandColor?: string;
+  /** Logo en base64 (PNG o JPG). Opcional. */
+  logoBase64?: string;
+  /** MIME del logo para elegir el embed correcto. Default: image/png. */
+  logoMime?: "image/png" | "image/jpeg";
+}
+
+/** Hex → componentes RGB 0..1 (para pdf-lib). Fallback al azul corporativo. */
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace(/^#/, "");
+  const full =
+    clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n) || full.length !== 6) {
+    return { r: 0x0b / 255, g: 0x57 / 255, b: 0xd0 / 255 }; // #0B57D0
+  }
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+}
+
+export async function buildFacturaPdf(
+  xmlTimbrado: string,
+  branding: PdfBranding = {},
+): Promise<Buffer> {
   const cfdi = parseCfdiXml(xmlTimbrado);
+  const brand = hexToRgb(branding.brandColor ?? "#0B57D0");
 
   const doc = await PDFDocument.create();
   const page = doc.addPage([PAGE_W, PAGE_H]);
@@ -55,6 +81,7 @@ export async function buildFacturaPdf(xmlTimbrado: string): Promise<Buffer> {
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const dark = rgb(0.1, 0.1, 0.1);
   const gray = rgb(0.35, 0.35, 0.35);
+  const brandColor = rgb(brand.r, brand.g, brand.b);
 
   let y = PAGE_H - 60;
 
@@ -66,7 +93,22 @@ export async function buildFacturaPdf(xmlTimbrado: string): Promise<Buffer> {
   };
 
   // ── Encabezado ──────────────────────────────────────────────────────────
-  page.drawText("FACTURA", { x: MARGIN, y, size: 22, font: bold, color: dark });
+  if (branding.logoBase64) {
+    const img =
+      branding.logoMime === "image/jpeg"
+        ? await doc.embedJpg(Buffer.from(branding.logoBase64, "base64"))
+        : await doc.embedPng(Buffer.from(branding.logoBase64, "base64"));
+    page.drawImage(img, { x: MARGIN, y: y - 14, width: 42, height: 42 });
+    page.drawText("FACTURA", {
+      x: MARGIN + 54,
+      y,
+      size: 22,
+      font: bold,
+      color: brandColor,
+    });
+  } else {
+    page.drawText("FACTURA", { x: MARGIN, y, size: 22, font: bold, color: brandColor });
+  }
   const folio = [cfdi.serie, cfdi.folio].filter(Boolean).join(" ") || "—";
   page.drawText(`Folio: ${folio}`, {
     x: PAGE_W - MARGIN - 180,
