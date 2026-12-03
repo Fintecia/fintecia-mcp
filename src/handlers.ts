@@ -31,6 +31,20 @@ import {
   defaultIndexFile,
 } from "./fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
+import { deriveClientCandidates } from "./fin/clientCandidates.js";
+import { writeFile } from "node:fs/promises";
+import {
+  facturar,
+  type FacturarInput,
+} from "./sat/emision/facturar.js";
+import { buildFacturaPdf } from "./sat/emision/pdf.js";
+import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
+import { buildPacsFromEnv } from "./sat/timbre/factory.js";
+import {
+  FileEmitidosStore,
+  type EmitidosStore,
+} from "./sat/emision/emitidos-store.js";
+import type { PacTimbrePort } from "./sat/timbre/types.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -92,6 +106,12 @@ export interface HandlerDeps {
   cfdiIndexFile?: string;
   /** Cifrado en reposo de los zips (issue #230). Opcional; sin él, texto plano. */
   cifradoBinario?: CifradoBinario;
+  /** PACs de timbrado (FEP #220 T6). Default: `buildPacsFromEnv()`. */
+  pacs?: PacTimbrePort[];
+  /** Store local de emitidos (FEP #220 T7). Default: `FileEmitidosStore`. */
+  emitidosStore?: EmitidosStore;
+  /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
+  idempotencyStore?: IdempotencyStore;
 }
 
 function stub(name: string): ToolHandler {
@@ -111,6 +131,77 @@ function text(value: string): ToolResult {
 
 function json(value: unknown): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+}
+
+/**
+ * Mapea el input crudo del tool `cfdi_emitir` (ya validado por el zod del
+ * `inputSchema`) al `FacturarInput` tipado. Los `traslados` son opcionales y
+ * las fracciones pueden ser null (Exento).
+ */
+function toFacturarInput(input: Record<string, unknown>): FacturarInput {
+  const receptor = input.receptor as Record<string, unknown>;
+  const conceptos = (input.conceptos as Array<Record<string, unknown>>).map(
+    (c) => {
+      const traslados = c.traslados as Array<Record<string, unknown>> | undefined;
+      return {
+        claveProdServ: String(c.claveProdServ),
+        cantidad: Number(c.cantidad),
+        claveUnidad: String(c.claveUnidad),
+        descripcion: String(c.descripcion),
+        valorUnitario: Number(c.valorUnitario),
+        objetoImp: String(c.objetoImp),
+        traslados: traslados?.map((t) => ({
+          impuesto: String(t.impuesto),
+          tipoFactor: t.tipoFactor as "Tasa" | "Cuota" | "Exento",
+          tasaOCuota: t.tasaOCuota == null ? null : Number(t.tasaOCuota),
+          base: Number(t.base),
+          importe: Number(t.importe),
+        })),
+      };
+    },
+  );
+
+  return {
+    emisorRfc: String(input.emisorRfc),
+    emisorRegimenFiscal: String(input.emisorRegimenFiscal),
+    receptor: {
+      rfc: String(receptor.rfc),
+      nombre: String(receptor.nombre),
+      codigoPostal: String(receptor.codigoPostal),
+      regimenFiscalReceptor: String(receptor.regimenFiscalReceptor),
+      usoCfdi: String(receptor.usoCfdi),
+    },
+    conceptos,
+    formaPago: String(input.formaPago),
+    metodoPago: input.metodoPago as "PUE" | "PPD",
+    moneda: String(input.moneda),
+    exportacion: String(input.exportacion),
+    lugarExpedicion: String(input.lugarExpedicion),
+    ...(input.serie != null ? { serie: String(input.serie) } : {}),
+    ...(input.folio != null ? { folio: String(input.folio) } : {}),
+  };
+}
+
+/**
+ * Sube el extracto contable del CFDI emitido al backend (S7: mismo flujo que
+ * un descargado, `cfdiToEntry`). Sin `uploadBaseUrl` (dev/test) es un no-op.
+ */
+async function uploadEmitidoExtracto(
+  deps: HandlerDeps,
+  taxpayerRfc: string,
+  extracto: unknown,
+): Promise<void> {
+  if (!deps.uploadBaseUrl) return;
+  const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
+  if (!idToken) {
+    throw new Error("No autenticado: falta el idToken (fintecia_login)");
+  }
+  const client = new UploadClient({
+    baseUrl: deps.uploadBaseUrl,
+    idToken,
+    fetchFn: deps.fetchFn,
+  });
+  await client.uploadExtractos({ taxpayerRfc, cfdis: [extracto] });
 }
 
 export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler> {
@@ -344,6 +435,116 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("fintecia_deductibility", async (input) => {
     const taxpayerRfc = String(input.taxpayerRfc ?? "");
     return json(await readClient.read("/api/v1/mcp/deductibility", taxpayerRfc));
+  });
+
+  handlers.set("cfdi_emitir", async (input) => {
+    const factura = toFacturarInput(input);
+    const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
+    const pacs = deps.pacs ?? buildPacsFromEnv();
+    const idempotencyStore = deps.idempotencyStore ?? new FileIdempotencyStore();
+    const idempotencyKey =
+      typeof input.idempotencyKey === "string" && input.idempotencyKey.trim() !== ""
+        ? input.idempotencyKey.trim()
+        : undefined;
+
+    // Idempotencia: si el key ya fue usado, devuelve el resultado guardado (no
+    // re-timbra) — evita gastar un folio en un retry tras timeout/redrop.
+    if (idempotencyKey) {
+      const prior = await idempotencyStore.get(idempotencyKey);
+      if (prior) {
+        return json({
+          uuid: prior.uuid,
+          total: prior.total,
+          status: "timbre_ok",
+          idempotentReplay: true,
+        });
+      }
+    }
+
+    const result = await facturar(factura, {
+      loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+      pacs,
+      emitidosStore,
+    });
+
+    // Guarda el key → uuid ANTES de los pasos best-effort (PDF/upload).
+    if (idempotencyKey) {
+      await idempotencyStore.set(idempotencyKey, {
+        uuid: result.uuid,
+        total: result.extracto.total,
+      });
+    }
+
+    // Post-timbrado: el CFDI YA está sellado y guardado localmente. El PDF y el
+    // upload son best-effort: si fallan NO se lanza (un retry re-timbraría un
+    // segundo CFDI y gastaría otro folio). Se reporta el estado, no se rompe.
+    let pdfPath: string | null = null;
+    let pdfError: string | null = null;
+    try {
+      const pdf = await buildFacturaPdf(result.xmlTimbrado);
+      pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
+      await writeFile(pdfPath, pdf, { mode: 0o600 });
+    } catch (e) {
+      pdfError = (e as Error).message;
+    }
+
+    let uploadStatus: "ok" | "failed" = "ok";
+    let uploadError: string | null = null;
+    try {
+      await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
+    } catch (e) {
+      uploadStatus = "failed";
+      uploadError = (e as Error).message;
+    }
+
+    return json({
+      uuid: result.uuid,
+      status: "timbre_ok",
+      emisorRfc: factura.emisorRfc,
+      receptorRfc: factura.receptor.rfc,
+      total: result.extracto.total,
+      localPath: result.localPath,
+      pdfPath,
+      pdfError,
+      uploadStatus,
+      uploadError,
+    });
+  });
+
+  // ── Catálogo de clientes (FEP #220 S1) → backend /api/v1/mcp/clients ────
+  const clientAction = (
+    input: Record<string, unknown>,
+    action: string,
+  ): Promise<unknown> => {
+    const taxpayerRfc = String(input.taxpayerRfc ?? "");
+    const { taxpayerRfc: _t, action: _a, ...rest } = input;
+    const body: Record<string, unknown> = { action, ...rest };
+    return readClient.read("/api/v1/mcp/clients", taxpayerRfc, body);
+  };
+
+  handlers.set("fintecia_clients", async (input) => {
+    const query = typeof input.query === "string" ? input.query.trim() : "";
+    return json(
+      await clientAction(input, query ? "search" : "list"),
+    );
+  });
+
+  handlers.set("fintecia_client_create", async (input) => {
+    return json(await clientAction(input, "create"));
+  });
+
+  handlers.set("fintecia_client_update", async (input) => {
+    return json(await clientAction(input, "update"));
+  });
+
+  handlers.set("fintecia_client_delete", async (input) => {
+    return json(await clientAction(input, "delete"));
+  });
+
+  // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+  handlers.set("fintecia_client_candidates", async () => {
+    const entries = await cfdiIndex.entries();
+    return json({ candidates: deriveClientCandidates(entries) });
   });
 
   // Everything else keeps a stub until its task lands.

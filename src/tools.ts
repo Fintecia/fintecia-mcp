@@ -243,4 +243,142 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { readOnlyHint: true },
   },
+
+  // ── Emisión (BYO-CSD, local) ────────────────────────────────────────────
+  {
+    name: "cfdi_emitir",
+    description:
+      "Emit a CFDI 4.0 (ingreso) 'en un clic': sign with the LOCAL CSD, stamp via " +
+      "a PAC (health/cost router), save the stamped XML locally, and upload the " +
+      "accounting extract to Fintecia (cfdiToEntry). The .key never leaves the " +
+      "machine. Collect ALL invoice data from the user first (receptor, conceptos, " +
+      "forma/método de pago, uso CFDI…). If pre-stamp validation fails, it does " +
+      "NOT stamp (no folio spent).",
+    inputSchema: z.object({
+      emisorRfc: z
+        .string()
+        .describe("RFC de la e-firma/CSD local a usar para firmar (clave del FielProvider)."),
+      emisorRegimenFiscal: z
+        .string()
+        .describe("Régimen fiscal del emisor (catálogo c_RegimenFiscal)."),
+      receptor: z.object({
+        rfc: z.string().describe("RFC del receptor."),
+        nombre: z.string().describe("Nombre/razón social del receptor."),
+        codigoPostal: z.string().describe("Código postal del receptor."),
+        regimenFiscalReceptor: z
+          .string()
+          .describe("Régimen fiscal del receptor (c_RegimenFiscal)."),
+        usoCfdi: z.string().describe("Uso del CFDI (catálogo c_UsoCFDI)."),
+      }),
+      conceptos: z
+        .array(
+          z.object({
+            claveProdServ: z.string().describe("Clave del catálogo c_ClaveProdServ."),
+            cantidad: z.number().describe("Cantidad."),
+            claveUnidad: z.string().describe("Clave de unidad (c_ClaveUnidad)."),
+            descripcion: z.string().describe("Descripción del concepto."),
+            valorUnitario: z.number().describe("Valor unitario (MXN)."),
+            objetoImp: z.string().describe("Objeto del impuesto (c_ObjetoImp: 01/02/03)."),
+            traslados: z
+              .array(
+                z.object({
+                  impuesto: z.string().describe('"002" IVA, "001" ISR.'),
+                  tipoFactor: z.enum(["Tasa", "Cuota", "Exento"]),
+                  tasaOCuota: z
+                    .number()
+                    .nullable()
+                    .describe("Fracción (0.16 = 16%). Null para Exento."),
+                  base: z.number().describe("Base gravable."),
+                  importe: z.number().describe("Importe del impuesto."),
+                }),
+              )
+              .optional(),
+          }),
+        )
+        .describe("Conceptos de la factura."),
+      formaPago: z.string().describe("Forma de pago (catálogo c_FormaPago)."),
+      metodoPago: z.enum(["PUE", "PPD"]).describe("Método de pago."),
+      moneda: z.string().describe("Moneda (ej. MXN)."),
+      exportacion: z.string().describe("Clave de exportación (c_Exportacion)."),
+      lugarExpedicion: z
+        .string()
+        .describe("Código postal del lugar de expedición."),
+      serie: z.string().optional().describe("Serie (opcional)."),
+      folio: z.string().optional().describe("Folio (opcional)."),
+      idempotencyKey: z
+        .string()
+        .optional()
+        .describe(
+          "Clave única de idempotencia: si reintentás con la misma clave, no se " +
+            "re-timbra y se devuelve el resultado ya emitido.",
+        ),
+    }),
+    annotations: { destructiveHint: true },
+  },
+
+  // ── Catálogo de clientes (receptores) ──────────────────────────────────
+  {
+    name: "fintecia_clients",
+    description:
+      "List or search the client catalog (receptores de facturas emitidas). " +
+      "Pass a query to search by RFC or razón social; no query lists all. " +
+      "These clients feed the receptor of 'facturar en un clic'.",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      query: z.string().optional().describe("Texto a buscar (RFC o razón social)."),
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "fintecia_client_create",
+    description:
+      "Create a client (receptor) in the catalog. Requires the RFC, razón social, " +
+      "C.P., régimen fiscal del receptor y uso CFDI; emails is optional (for the " +
+      "post-stamp email).",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      rfc: z.string().describe("RFC del receptor."),
+      razonSocial: z.string().describe("Razón social / nombre del receptor."),
+      codigoPostal: z.string().describe("Código postal del receptor."),
+      regimenFiscalReceptor: z.string().describe("Régimen fiscal del receptor (c_RegimenFiscal)."),
+      usoCfdi: z.string().describe("Uso CFDI (c_UsoCFDI)."),
+      emails: z.array(z.string()).optional().describe("Emails para enviar la factura."),
+    }),
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "fintecia_client_update",
+    description:
+      "Update the mutable fields of a client (razonSocial, codigoPostal, " +
+      "regimenFiscalReceptor, usoCfdi, emails).",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      clientId: z.string().describe("ID del cliente a actualizar."),
+      razonSocial: z.string().optional(),
+      codigoPostal: z.string().optional(),
+      regimenFiscalReceptor: z.string().optional(),
+      usoCfdi: z.string().optional(),
+      emails: z.array(z.string()).optional(),
+    }),
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "fintecia_client_delete",
+    description: "Delete a client from the catalog.",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente."),
+      clientId: z.string().describe("ID del cliente a eliminar."),
+    }),
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "fintecia_client_candidates",
+    description:
+      "Suggest clients derived from your locally-downloaded EMITIDOS (issued " +
+      "invoices). Each distinct receptor becomes a candidate (RFC + razón social). " +
+      "Use it to pre-populate the client catalog — the user confirms which to add " +
+      "(never auto-creates). Local read, no backend.",
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true },
+  },
 ];

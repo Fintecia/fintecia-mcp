@@ -148,8 +148,13 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     async () => {
       telemetry.emit("login_started");
       if (!onboard) {
-        onboard = await startOnboardServer(fielStore, session, undefined, undefined, () =>
-          telemetry.emit("fiel_loaded"),
+        onboard = await startOnboardServer(
+          fielStore,
+          session,
+          undefined,
+          undefined,
+          () => telemetry.emit("fiel_loaded"),
+          deps.cifradoBinario,
         );
       }
       return {

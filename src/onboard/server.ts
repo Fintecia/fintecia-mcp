@@ -6,8 +6,24 @@ import {
 } from "node:http";
 import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
-import type { FielStore } from "../fiel/store.js";
-import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL } from "../auth/firebaseConfig.js";
+import { tryServeStatic } from "./static.js";
+import { isLoopbackOrigin } from "./guard.js";
+import { RateLimiter } from "./ratelimit.js";
+import {
+  CfdiIndexStore,
+  defaultDownloadsDir,
+  defaultIndexFile,
+} from "../fin/cfdiIndex.js";
+import { deriveClientCandidates } from "../fin/clientCandidates.js";
+import type { CifradoBinario } from "../sat/cifrado.js";
+import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
+import { buildFacturaPdf } from "../sat/emision/pdf.js";
+import { buildPacsFromEnv } from "../sat/timbre/factory.js";
+import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
+import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
+import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
+import type { FielStore, CredencialTipo } from "../fiel/store.js";
+import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
 import { type Keychain, detectKeychain, fielKeychainKey } from "../keychain/keychain.js";
 import { saveFielPassword } from "../sat/keychainFielProvider.js";
@@ -293,8 +309,13 @@ export function startOnboardServer(
   onAuth: (s: AuthSession) => void = () => {},
   keychain: Keychain = detectKeychain(process.platform),
   onFielLoaded: () => void = () => {},
+  cifrado?: CifradoBinario,
 ): Promise<{ server: Server; url: string }> {
   return new Promise((resolve) => {
+    // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
+    // ya está aislado por Host + Origin + session).
+    const emitirLimiter = new RateLimiter(30, 60 * 60 * 1000); // 30/hora
+    const fielLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
     const server = createServer(
       async (req: IncomingMessage, res: ServerResponse) => {
         const send = (status: number, body: unknown) => {
@@ -310,6 +331,22 @@ export function startOnboardServer(
         if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) {
           send(403, { ok: false, error: "forbidden host" });
           return;
+        }
+
+        // Anti-CSRF: rechaza requests con un Origin externo (no-loopback). Un
+        // navegador en una página maliciosa mandaría Origin=http://evil.com a un
+        // POST a 127.0.0.1; el Host check no alcanza (el Host sí es loopback).
+        // Sin Origin (clientes no-navegador, p.ej. el propio MCP), se permite.
+        if (!isLoopbackOrigin(req.headers.origin)) {
+          send(403, { ok: false, error: "forbidden origin" });
+          return;
+        }
+
+        // Sirve el build web de Expo (gateway dual) si está configurado. Same-origin
+        // con los endpoints de abajo → la webapp hace fetch relativo (/auth, /fiel).
+        const webappDist = process.env.FINTECIA_WEBAPP_DIST;
+        if (req.method === "GET" && webappDist) {
+          if (await tryServeStatic(webappDist, req.url ?? "/", res)) return;
         }
 
         if (req.method === "GET" && req.url === "/") {
@@ -348,31 +385,43 @@ export function startOnboardServer(
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
             return;
           }
+          if (!fielLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
+            return;
+          }
           try {
-            const { cerB64, keyB64, password } = JSON.parse(await readBody(req)) as {
+            const { cerB64, keyB64, password, tipo } = JSON.parse(await readBody(req)) as {
               cerB64: string;
               keyB64: string;
               password: string;
+              tipo?: unknown;
             };
+            // No coercion silenciosa: solo "fiel" (default) o "csd"; otro valor es
+            // un typo del caller (p.ej. "CSD") que no debe guardarse como e-firma.
+            if (tipo !== undefined && tipo !== "fiel" && tipo !== "csd") {
+              send(400, { ok: false, error: 'invalid tipo (use "fiel" or "csd")' });
+              return;
+            }
+            const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
             const cer = decodeFileForFiel(cerB64, 'cert');
             const key = decodeFileForFiel(keyB64, 'key');
             const { info } = inspectFiel(cer, key, password);
-            await store.store({ rfc: info.rfc, certPem: info.pem, keyPem: key });
-            // Activation telemetry: the FIEL was validated (Autentica analog)
+            await store.store({ rfc: info.rfc, tipo: credTipo, certPem: info.pem, keyPem: key });
+            // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
             onFielLoaded();
-            // The FIEL is stored regardless; the keychain write is best-effort
+            // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is
             // unavailable (instead of a silent "success" that breaks signing).
             let passwordPersisted = true;
             let keychainError: string | null = null;
             try {
-              await saveFielPassword(keychain, info.rfc, password);
+              await saveFielPassword(keychain, info.rfc, password, credTipo);
             } catch (err) {
               passwordPersisted = false;
               keychainError = (err as Error).message;
             }
-            send(200, { ok: true, rfc: info.rfc, passwordPersisted, keychainError });
+            send(200, { ok: true, rfc: info.rfc, tipo: credTipo, passwordPersisted, keychainError });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
@@ -423,6 +472,124 @@ export function startOnboardServer(
               keychainError = (err as Error).message;
             }
             send(200, { ok: true, rfc: info.rfc, passwordPersisted, keychainError });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Proxy del catálogo de clientes al backend (gateway dual). La webapp le
+        // pega acá (same-origin) y el MCP reenvía con el ID token guardado.
+        if (req.method === "POST" && req.url === "/api/clients") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/clients`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+        if (req.method === "POST" && req.url === "/api/candidates") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            const entries = await index.entries();
+            send(200, { candidates: deriveClientCandidates(entries) });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Emisión "facturar en un clic" (gateway dual). El MCP firma local (CSD),
+        // timbra (PAC), guarda local y devuelve el UUID + PDF (base64).
+        if (req.method === "POST" && req.url === "/api/emitir") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (!emitirLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
+            return;
+          }
+          try {
+            const body = JSON.parse(await readBody(req)) as FacturarInput & {
+              idempotencyKey?: string;
+            };
+            const idempotencyKey =
+              typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
+                ? body.idempotencyKey.trim()
+                : undefined;
+            const idempotencyStore = new FileIdempotencyStore();
+
+            // Idempotencia: si el key ya fue usado, devuelve el resultado guardado.
+            if (idempotencyKey) {
+              const prior = await idempotencyStore.get(idempotencyKey);
+              if (prior) {
+                send(200, {
+                  ok: true,
+                  uuid: prior.uuid,
+                  total: prior.total,
+                  idempotentReplay: true,
+                });
+                return;
+              }
+            }
+
+            const fielProvider = new KeychainFielProvider(store, keychain);
+            const result = await facturar(body, {
+              loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+              pacs: buildPacsFromEnv(),
+              emitidosStore: new FileEmitidosStore(undefined, cifrado),
+            });
+
+            // Guarda el key → uuid ANTES de los pasos best-effort (PDF).
+            if (idempotencyKey) {
+              await idempotencyStore.set(idempotencyKey, {
+                uuid: result.uuid,
+                total: result.extracto.total,
+              });
+            }
+
+            // El CFDI ya está timbrado. El PDF es best-effort: si falla NO se
+            // lanza (un retry re-timbraría); se reporta pdfError en el 200.
+            let pdfBase64: string | null = null;
+            let pdfError: string | null = null;
+            try {
+              const pdf = await buildFacturaPdf(result.xmlTimbrado);
+              pdfBase64 = pdf.toString("base64");
+            } catch (e) {
+              pdfError = (e as Error).message;
+            }
+            send(200, {
+              ok: true,
+              uuid: result.uuid,
+              total: result.extracto.total,
+              pdfBase64,
+              pdfError,
+            });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
