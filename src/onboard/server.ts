@@ -14,6 +14,11 @@ import {
 } from "../fin/cfdiIndex.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
+import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
+import { buildFacturaPdf } from "../sat/emision/pdf.js";
+import { buildPacsFromEnv } from "../sat/timbre/factory.js";
+import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
+import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import type { FielStore } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -482,6 +487,34 @@ export function startOnboardServer(
             send(200, { candidates: deriveClientCandidates(entries) });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Emisión "facturar en un clic" (gateway dual). El MCP firma local (CSD),
+        // timbra (PAC), guarda local y devuelve el UUID + PDF (base64).
+        if (req.method === "POST" && req.url === "/api/emitir") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const body = JSON.parse(await readBody(req)) as FacturarInput;
+            const fielProvider = new KeychainFielProvider(store, keychain);
+            const result = await facturar(body, {
+              loadFiel: (rfc) => fielProvider.load(rfc),
+              pacs: buildPacsFromEnv(),
+              emitidosStore: new FileEmitidosStore(),
+            });
+            const pdf = await buildFacturaPdf(result.xmlTimbrado);
+            send(200, {
+              ok: true,
+              uuid: result.uuid,
+              total: result.extracto.total,
+              pdfBase64: pdf.toString("base64"),
+            });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
           }
           return;
         }
