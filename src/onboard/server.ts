@@ -19,7 +19,7 @@ import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { buildPacsFromEnv } from "../sat/timbre/factory.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
-import type { FielStore } from "../fiel/store.js";
+import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
 import { type Keychain, detectKeychain, fielKeychainKey } from "../keychain/keychain.js";
@@ -370,30 +370,32 @@ export function startOnboardServer(
             return;
           }
           try {
-            const { cerB64, keyB64, password } = JSON.parse(await readBody(req)) as {
+            const { cerB64, keyB64, password, tipo } = JSON.parse(await readBody(req)) as {
               cerB64: string;
               keyB64: string;
               password: string;
+              tipo?: CredencialTipo;
             };
+            const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
             const cer = decodeFileForFiel(cerB64, 'cert');
             const key = decodeFileForFiel(keyB64, 'key');
             const { info } = inspectFiel(cer, key, password);
-            await store.store({ rfc: info.rfc, certPem: info.pem, keyPem: key });
-            // Activation telemetry: the FIEL was validated (Autentica analog)
+            await store.store({ rfc: info.rfc, tipo: credTipo, certPem: info.pem, keyPem: key });
+            // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
             onFielLoaded();
-            // The FIEL is stored regardless; the keychain write is best-effort
+            // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is
             // unavailable (instead of a silent "success" that breaks signing).
             let passwordPersisted = true;
             let keychainError: string | null = null;
             try {
-              await saveFielPassword(keychain, info.rfc, password);
+              await saveFielPassword(keychain, info.rfc, password, credTipo);
             } catch (err) {
               passwordPersisted = false;
               keychainError = (err as Error).message;
             }
-            send(200, { ok: true, rfc: info.rfc, passwordPersisted, keychainError });
+            send(200, { ok: true, rfc: info.rfc, tipo: credTipo, passwordPersisted, keychainError });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
@@ -502,7 +504,7 @@ export function startOnboardServer(
             const body = JSON.parse(await readBody(req)) as FacturarInput;
             const fielProvider = new KeychainFielProvider(store, keychain);
             const result = await facturar(body, {
-              loadFiel: (rfc) => fielProvider.load(rfc),
+              loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
               pacs: buildPacsFromEnv(),
               emitidosStore: new FileEmitidosStore(),
             });

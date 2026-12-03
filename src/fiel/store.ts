@@ -3,34 +3,31 @@ import path from "node:path";
 import os from "node:os";
 
 /**
- * FIEL storage — multi-taxpayer, keyed by RFC.
+ * Identidad Fiscal storage — multi-taxpayer, keyed by RFC, con DOS credenciales:
+ *   - `fiel` (e-firma): autenticación SAT (descarga de CFDI).
+ *   - `csd` (Certificado de Sello Digital): firma/timbrado (emisión).
  *
- * Security model (S2): the .key is the private material and NEVER leaves the
- * machine nor is logged. The stored `.key` PEM is already password-encrypted
- * with the user's FIEL password; the password itself is held ONLY in the OS
- * keychain (never in the file store, never logged, never uploaded). The .cer
- * is public.
+ * Ambas son un par `.cer` + `.key` (la `.key` cifrada con su contraseña). La
+ * contraseña vive SOLO en el keychain del SO, nunca en el store ni en logs.
  *
- * FileFielStore is the cross-platform base and the Linux fallback. The OS
- * keychain (macOS Keychain / Windows DPAPI / Linux libsecret) is a follow-up
- * refinement behind the same FielStore port (T1b).
+ * Security model (S2): la `.key` nunca sale de la máquina. El `.cer` es público.
  */
+
+export type CredencialTipo = "fiel" | "csd";
 
 export interface FielCredentials {
   rfc: string;
+  tipo: CredencialTipo;
   certPem: string; // .cer content (public)
   keyPem: string; // .key content (private, password-encrypted PEM)
 }
 
 export interface FielStore {
   store(fiel: FielCredentials): Promise<void>;
-  load(rfc: string): Promise<FielCredentials | null>;
+  load(rfc: string, tipo?: CredencialTipo): Promise<FielCredentials | null>;
   list(): Promise<string[]>; // stored RFCs (multi-taxpayer)
-  remove(rfc: string): Promise<void>;
+  remove(rfc: string, tipo?: CredencialTipo): Promise<void>;
 }
-
-const CERT_FILE = "certificate.cer";
-const KEY_FILE = "private.key";
 
 function sanitizeRfc(rfc: string): string {
   // RFC is alphanumeric; defensive guard against path traversal.
@@ -38,6 +35,14 @@ function sanitizeRfc(rfc: string): string {
     throw new Error(`invalid RFC for storage: ${rfc}`);
   }
   return rfc;
+}
+
+/** Nombres de archivo por tipo de credencial (fiel = backward-compat). */
+function certFile(tipo: CredencialTipo): string {
+  return tipo === "csd" ? "certificate.csd.cer" : "certificate.cer";
+}
+function keyFile(tipo: CredencialTipo): string {
+  return tipo === "csd" ? "private.csd.key" : "private.key";
 }
 
 export class FileFielStore implements FielStore {
@@ -50,19 +55,19 @@ export class FileFielStore implements FielStore {
   async store(fiel: FielCredentials): Promise<void> {
     const dir = this.dirFor(fiel.rfc);
     await fs.mkdir(dir, { recursive: true });
-    // 0600: owner-only — the .key must not be world-readable.
-    await fs.writeFile(path.join(dir, CERT_FILE), fiel.certPem, { mode: 0o600 });
-    await fs.writeFile(path.join(dir, KEY_FILE), fiel.keyPem, { mode: 0o600 });
+    // 0600: owner-only — la .key no debe ser world-readable.
+    await fs.writeFile(path.join(dir, certFile(fiel.tipo)), fiel.certPem, { mode: 0o600 });
+    await fs.writeFile(path.join(dir, keyFile(fiel.tipo)), fiel.keyPem, { mode: 0o600 });
   }
 
-  async load(rfc: string): Promise<FielCredentials | null> {
+  async load(rfc: string, tipo: CredencialTipo = "fiel"): Promise<FielCredentials | null> {
     const dir = this.dirFor(rfc);
     try {
       const [certPem, keyPem] = await Promise.all([
-        fs.readFile(path.join(dir, CERT_FILE), "utf8"),
-        fs.readFile(path.join(dir, KEY_FILE), "utf8"),
+        fs.readFile(path.join(dir, certFile(tipo)), "utf8"),
+        fs.readFile(path.join(dir, keyFile(tipo)), "utf8"),
       ]);
-      return { rfc, certPem, keyPem };
+      return { rfc: sanitizeRfc(rfc), tipo, certPem, keyPem };
     } catch {
       return null;
     }
@@ -81,8 +86,19 @@ export class FileFielStore implements FielStore {
     }
   }
 
-  async remove(rfc: string): Promise<void> {
-    await fs.rm(this.dirFor(rfc), { recursive: true, force: true });
+  async remove(rfc: string, tipo: CredencialTipo = "fiel"): Promise<void> {
+    const dir = this.dirFor(rfc);
+    await Promise.all([
+      fs.rm(path.join(dir, certFile(tipo)), { force: true }),
+      fs.rm(path.join(dir, keyFile(tipo)), { force: true }),
+    ]);
+    // Si el directorio quedó vacío, lo borra.
+    try {
+      const remaining = await fs.readdir(dir);
+      if (remaining.length === 0) await fs.rmdir(dir);
+    } catch {
+      // dir inexistente → ya estaba limpio.
+    }
   }
 }
 

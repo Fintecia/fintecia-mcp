@@ -443,7 +443,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     const pacs = deps.pacs ?? buildPacsFromEnv();
 
     const result = await facturar(factura, {
-      loadFiel: (rfc) => fielProvider.load(rfc),
+      loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
       pacs,
       emitidosStore,
     });

@@ -1,3 +1,5 @@
+import type { CredencialTipo } from "../fiel/store.js";
+
 /**
  * FIEL material provider (T2).
  *
@@ -21,7 +23,7 @@ export interface FielMaterial {
 }
 
 export interface FielProvider {
-  load(rfc: string): Promise<FielMaterial | null>;
+  load(rfc: string, tipo?: CredencialTipo): Promise<FielMaterial | null>;
 }
 
 export class InMemoryFielProvider implements FielProvider {
@@ -31,7 +33,7 @@ export class InMemoryFielProvider implements FielProvider {
     this.entries.set(rfc.toUpperCase(), material);
   }
 
-  async load(rfc: string): Promise<FielMaterial | null> {
+  async load(rfc: string, _tipo?: CredencialTipo): Promise<FielMaterial | null> {
     return this.entries.get(rfc.toUpperCase()) ?? null;
   }
 }

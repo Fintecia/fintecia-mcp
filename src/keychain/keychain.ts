@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
+import type { CredencialTipo } from "../fiel/store.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -164,8 +165,8 @@ export function detectKeychain(platform: NodeJS.Platform): Keychain {
   }
 }
 
-export function fielKeychainKey(rfc: string): string {
-  return `fiel:${rfc.toUpperCase()}`;
+export function fielKeychainKey(rfc: string, tipo: CredencialTipo = "fiel"): string {
+  return `${tipo}:${rfc.toUpperCase()}`;
 }
 
 function sanitizeWin(key: string): string {

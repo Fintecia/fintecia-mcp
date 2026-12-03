@@ -139,6 +139,6 @@ describe("facturar (T10, flujo compuesto)", () => {
         pacs: [fakePac()],
         emitidosStore: store,
       }),
-    ).rejects.toThrow(/No hay CSD\/FIEL registrado/);
+    ).rejects.toThrow(/No hay CSD registrado/);
   });
 });

@@ -131,7 +131,7 @@ describe("cfdi_emitir handler (T10)", () => {
     });
 
     await expect(handlers.get("cfdi_emitir")!(input)).rejects.toThrow(
-      /No hay CSD\/FIEL registrado/,
+      /No hay CSD registrado/,
     );
     expect(fetchFn).not.toHaveBeenCalled();
   });

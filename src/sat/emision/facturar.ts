@@ -19,6 +19,7 @@ import type {
   ConceptoInput,
 } from "./types.js";
 import type { FielMaterial } from "../fielProvider.js";
+import type { CredencialTipo } from "../../fiel/store.js";
 import type { ExtractoContable } from "../cfdi/types.js";
 import type { PacTimbrePort } from "../timbre/types.js";
 import type { EmitidosStore } from "./emitidos-store.js";
@@ -57,7 +58,7 @@ export interface FacturarInput {
 
 /** Dependencias inyectables (todas) — testeable sin PAC real ni keychain. */
 export interface FacturarDeps {
-  loadFiel: (rfc: string) => Promise<FielMaterial | null>;
+  loadFiel: (rfc: string, tipo?: CredencialTipo) => Promise<FielMaterial | null>;
   pacs: PacTimbrePort[];
   emitidosStore: EmitidosStore;
   now?: () => Date;
@@ -78,9 +79,13 @@ export async function facturar(
   input: FacturarInput,
   deps: FacturarDeps,
 ): Promise<FacturarResult> {
-  const material = await deps.loadFiel(input.emisorRfc);
+  // La emisión firma con el CSD (Certificado de Sello Digital), NO la e-firma.
+  const material = await deps.loadFiel(input.emisorRfc, "csd");
   if (!material) {
-    throw new Error(`No hay CSD/FIEL registrado para el RFC ${input.emisorRfc}`);
+    throw new Error(
+      `No hay CSD registrado para el RFC ${input.emisorRfc}. Carga tu CSD ` +
+        `en "Identidad Fiscal" antes de facturar.`,
+    );
   }
 
   const credential = buildCredential(material);

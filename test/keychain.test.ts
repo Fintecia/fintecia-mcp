@@ -26,6 +26,11 @@ describe("keychain", () => {
     expect(fielKeychainKey("abc")).toBe("fiel:ABC");
   });
 
+  test("fielKeychainKey separa el CSD de la e-firma", () => {
+    expect(fielKeychainKey("abc", "csd")).toBe("csd:ABC");
+    expect(fielKeychainKey("abc", "fiel")).toBe("fiel:ABC");
+  });
+
   test("detectKeychain returns an adapter for every platform", () => {
     for (const p of ["darwin", "win32", "linux", "freebsd"] as NodeJS.Platform[]) {
       const k = detectKeychain(p);
@@ -37,7 +42,7 @@ describe("keychain", () => {
 
   test("KeychainFielProvider loads material when the password is present", async () => {
     const provider = new KeychainFielProvider(
-      mockStore(async () => ({ rfc: "ABC", certPem: "CER", keyPem: "KEY" })),
+      mockStore(async () => ({ tipo: "fiel", rfc: "ABC", certPem: "CER", keyPem: "KEY" })),
       { ...noopKeychain, get: async () => "secret" },
     );
     expect(await provider.load("abc")).toEqual({
@@ -49,7 +54,7 @@ describe("keychain", () => {
 
   test("KeychainFielProvider throws when FIEL is stored but password is missing", async () => {
     const provider = new KeychainFielProvider(
-      mockStore(async () => ({ rfc: "ABC", certPem: "CER", keyPem: "KEY" })),
+      mockStore(async () => ({ tipo: "fiel", rfc: "ABC", certPem: "CER", keyPem: "KEY" })),
       noopKeychain,
     );
     await expect(provider.load("abc")).rejects.toThrow(/contraseña no está en el keyring/);
