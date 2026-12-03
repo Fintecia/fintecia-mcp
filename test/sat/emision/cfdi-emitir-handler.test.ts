@@ -81,11 +81,12 @@ describe("cfdi_emitir handler (T10)", () => {
     const fielProvider = new InMemoryFielProvider();
     fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
 
-    const fetchFn = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ accepted: 1, rejected: [] }),
-    }));
+    const fetchFn = jest.fn(async (url: unknown) => {
+      if (String(url).endsWith("/send-invoice-email")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, sent: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ accepted: 1, rejected: [] }) };
+    });
 
     const handlers = createHandlers({
       fielProvider,
@@ -109,12 +110,23 @@ describe("cfdi_emitir handler (T10)", () => {
     const pdfBytes = await readFile(result.pdfPath);
     expect(pdfBytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
 
-    // El extracto se subió al backend (una sola vez).
-    expect(fetchFn).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://api.example/api/v1/mcp/cfdi/upload");
-    expect(init.headers).toMatchObject({ authorization: "Bearer token" });
-    expect(JSON.parse(String(init.body))).toMatchObject({
+    // El extracto se subió al backend y el email post-timbrado se intentó.
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    // Paso 1 (email, va ANTES del upload): pasa receptorRfc, no emails.
+    const [emailUrl, emailInit] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(emailUrl).toBe("https://api.example/api/v1/mcp/send-invoice-email");
+    expect(result.emailStatus).toBe("sent");
+    expect(JSON.parse(String(emailInit.body))).toMatchObject({
+      taxpayerRfc: RFC,
+      receptorRfc: "AAA010101AAA",
+    });
+
+    // Paso 2 (upload del extracto): una sola vez.
+    const [uploadUrl, uploadInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+    expect(uploadUrl).toBe("https://api.example/api/v1/mcp/cfdi/upload");
+    expect(uploadInit.headers).toMatchObject({ authorization: "Bearer token" });
+    expect(JSON.parse(String(uploadInit.body))).toMatchObject({
       taxpayerRfc: RFC,
       cfdis: [{ emisorRfc: "XAXX010101000" }],
     });
@@ -197,8 +209,8 @@ describe("cfdi_emitir handler (T10)", () => {
     expect(first.uuid).toBe(UUID);
     expect(second.uuid).toBe(UUID);
     expect(second.idempotentReplay).toBe(true);
-    // Solo subió el extracto UNA vez (el replay no re-emite).
-    expect(fetchFn).toHaveBeenCalledTimes(1);
+    // Solo subió el extracto UNA vez y el email UNA vez (el replay no re-emite).
+    expect(fetchFn).toHaveBeenCalledTimes(2);
 
     rmSync(idemDir, { recursive: true, force: true });
   });
