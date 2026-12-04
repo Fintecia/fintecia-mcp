@@ -504,6 +504,31 @@ export function startOnboardServer(
           return;
         }
 
+        // Proxy del catálogo de gastos del receptor al backend (FEP #204 T3).
+        // La webapp le pega acá (same-origin) y el MCP reenvía con el ID token.
+        if (req.method === "POST" && req.url === "/api/gastos") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/gastos`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
         // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
         if (req.method === "POST" && req.url === "/api/candidates") {
           if (!session.idToken) {
