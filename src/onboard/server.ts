@@ -23,6 +23,9 @@ import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
+import { signNonce } from "../sat/efirma-sign.js";
+import { premiumUnlock } from "./premium.js";
+import { premiumUnlockRoute, remindersRoute } from "./routes.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -317,6 +320,7 @@ export function startOnboardServer(
     // ya está aislado por Host + Origin + session).
     const emitirLimiter = new RateLimiter(30, 60 * 60 * 1000); // 30/hora
     const fielLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
+    const premiumLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
     const server = createServer(
       async (req: IncomingMessage, res: ServerResponse) => {
         const send = (status: number, body: unknown) => {
@@ -529,6 +533,28 @@ export function startOnboardServer(
           return;
         }
 
+        // Proxy del listado de recordatorios del receptor al backend (FEP #204 T8).
+        // La webapp le pega acá (same-origin) y el MCP reenvía con el ID token.
+        if (req.method === "POST" && req.url === "/api/reminders") {
+          const result = await remindersRoute({
+            idToken: session.idToken,
+            readBody: () => readBody(req),
+            forward: async (idToken, body) => {
+              const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/reminders`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${idToken}`,
+                },
+                body,
+              });
+              return { status: upstream.status, body: await upstream.json() };
+            },
+          });
+          send(result.status, result.body);
+          return;
+        }
+
         // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
         if (req.method === "POST" && req.url === "/api/candidates") {
           if (!session.idToken) {
@@ -657,6 +683,45 @@ export function startOnboardServer(
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
+          return;
+        }
+
+        // Desbloqueo de premium (FEP #204, T7/S6): el MCP firma el nonce con la
+        // e-firma (FIEL) local y el backend verifica + otorga premium. La `.key`
+        // nunca sale de la máquina: solo viaja la firma + el `.cer` (público).
+        if (req.method === "POST" && req.url === "/api/premium-unlock") {
+          const fielProvider = new KeychainFielProvider(store, keychain);
+          const result = await premiumUnlockRoute({
+            idToken: session.idToken,
+            limiterAllow: () => premiumLimiter.allow(),
+            readBody: () => readBody(req),
+            unlock: (rfc) =>
+              premiumUnlock(rfc, {
+                getNonce: async () => {
+                  const res = await fetch(`${API_BASE_URL}/api/v1/mcp/efirma-reto`, {
+                    method: "POST",
+                    headers: { authorization: `Bearer ${session.idToken}` },
+                  });
+                  if (!res.ok) return { ok: false, status: res.status };
+                  const body = (await res.json()) as { nonce: string };
+                  return { ok: true, status: res.status, nonce: body.nonce };
+                },
+                loadFiel: (r) => fielProvider.load(r, "fiel"),
+                sign: signNonce,
+                verify: async ({ nonce, firmaBase64, cerBase64 }) => {
+                  const res = await fetch(`${API_BASE_URL}/api/v1/mcp/efirma-verificar`, {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      authorization: `Bearer ${session.idToken}`,
+                    },
+                    body: JSON.stringify({ nonce, firmaBase64, cerBase64 }),
+                  });
+                  return { status: res.status, body: await res.json() };
+                },
+              }),
+          });
+          send(result.status, result.body);
           return;
         }
 
