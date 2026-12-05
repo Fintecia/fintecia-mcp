@@ -321,6 +321,7 @@ export function startOnboardServer(
     const emitirLimiter = new RateLimiter(30, 60 * 60 * 1000); // 30/hora
     const fielLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
     const premiumLimiter = new RateLimiter(10, 60 * 60 * 1000); // 10/hora
+    const remindersLimiter = new RateLimiter(100, 60 * 60 * 1000); // 100/hora (read)
     const server = createServer(
       async (req: IncomingMessage, res: ServerResponse) => {
         const send = (status: number, body: unknown) => {
@@ -538,6 +539,7 @@ export function startOnboardServer(
         if (req.method === "POST" && req.url === "/api/reminders") {
           const result = await remindersRoute({
             idToken: session.idToken,
+            limiterAllow: () => remindersLimiter.allow(),
             readBody: () => readBody(req),
             forward: async (idToken, body) => {
               const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/reminders`, {
