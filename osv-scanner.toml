@@ -27,6 +27,14 @@ reason = "GHSA-g3hv-75wg-m249 (DoS via globparts amplification). Fix is minimatc
 effectiveUntil = 2027-05-11
 
 [[PackageOverrides]]
+name = "glob"
+version = "7.2.3"
+ecosystem = "npm"
+vulnerability.ignore = true
+reason = "GHSA-c6wh-w8c3-cv3g (Absolute `ignore` pattern bypass with braced root/cwd). Dev-only transitive of jest / nodecfdi→temp→rimraf. Fix is glob@14, a breaking major; no attacker-controlled glob patterns in this codebase."
+effectiveUntil = 2027-05-11
+
+[[PackageOverrides]]
 name = "picomatch"
 version = "2.3.2"
 ecosystem = "npm"

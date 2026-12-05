@@ -35,6 +35,7 @@ export interface PremiumRouteDeps {
 /** Dependencias inyectadas de `remindersRoute`. */
 export interface RemindersRouteDeps {
   idToken: string | null;
+  limiterAllow: () => boolean;
   readBody: () => Promise<string>;
   /** Reenvía el body crudo al backend (inyectado). */
   forward: (idToken: string, rawBody: string) => Promise<RouteResult>;
@@ -68,12 +69,15 @@ export async function premiumUnlockRoute(deps: PremiumRouteDeps): Promise<RouteR
 }
 
 /**
- * Ruta `/api/reminders`: gate de sesión + reenvío. Un fallo de I/O (lanzado por
- * `forward`) mapea a 500 opaco.
+ * Ruta `/api/reminders`: gate de sesión + rate limit + reenvío. Un fallo de I/O
+ * (lanzado por `forward`) mapea a 500 opaco.
  */
 export async function remindersRoute(deps: RemindersRouteDeps): Promise<RouteResult> {
   if (!deps.idToken) {
     return { status: 401, body: { ok: false, error: "inicia sesión primero (Google)" } };
+  }
+  if (!deps.limiterAllow()) {
+    return { status: 429, body: { ok: false, error: "rate_limit_exceeded" } };
   }
   try {
     const raw = await deps.readBody();

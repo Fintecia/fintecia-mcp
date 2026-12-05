@@ -3,6 +3,7 @@ import { remindersRoute } from "../../src/onboard/routes.js";
 describe("remindersRoute — contrato HTTP", () => {
   const deps = {
     idToken: "id-token-1" as string | null,
+    limiterAllow: jest.fn(),
     readBody: jest.fn(),
     forward: jest.fn(),
   };
@@ -10,6 +11,7 @@ describe("remindersRoute — contrato HTTP", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     deps.idToken = "id-token-1";
+    deps.limiterAllow.mockReturnValue(true);
     deps.readBody.mockResolvedValue('{"taxpayerRfc":"ABC831011XYZ"}');
     deps.forward.mockResolvedValue({ status: 200, body: [{ id: "r1" }] });
   });
@@ -18,6 +20,15 @@ describe("remindersRoute — contrato HTTP", () => {
     deps.idToken = null;
     const result = await remindersRoute(deps);
     expect(result.status).toBe(401);
+    expect(deps.limiterAllow).not.toHaveBeenCalled();
+    expect(deps.readBody).not.toHaveBeenCalled();
+    expect(deps.forward).not.toHaveBeenCalled();
+  });
+
+  it("rate limit agotado → 429", async () => {
+    deps.limiterAllow.mockReturnValue(false);
+    const result = await remindersRoute(deps);
+    expect(result.status).toBe(429);
     expect(deps.readBody).not.toHaveBeenCalled();
     expect(deps.forward).not.toHaveBeenCalled();
   });
