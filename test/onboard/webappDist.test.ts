@@ -4,8 +4,8 @@ import { bundledWebappDist } from "../../src/webappDist.js";
 import { tryServeStatic } from "../../src/onboard/static.js";
 
 describe("bundledWebappDist", () => {
-  it("apunta a una carpeta llamada webapp-dist", () => {
-    expect(bundledWebappDist().endsWith(join("webapp-dist"))).toBe(true);
+  it("apunta al build web in-repo (webapp/dist)", () => {
+    expect(bundledWebappDist().endsWith(join("webapp", "dist"))).toBe(true);
   });
 
   it("sirve index.html cuando la seed está presente", async () => {
@@ -18,9 +18,9 @@ describe("bundledWebappDist", () => {
     let body = "";
     const res = {
       writeHead: () => {},
-      end: (chunk: string) => {
+      end: (chunk: Buffer | string) => {
         served = true;
-        body = chunk;
+        body = typeof chunk === "string" ? chunk : chunk.toString();
       },
     } as unknown as import("node:http").ServerResponse;
     const ok = await tryServeStatic(dist, "/", res);
