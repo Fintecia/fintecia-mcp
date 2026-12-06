@@ -34,7 +34,7 @@
   "main": "dist/index.js",
   "files": [
     "dist",
-    "webapp-dist"
+    "webapp/dist"
   ],
   "engines": {
     "node": ">=20"
@@ -43,7 +43,7 @@
     "build": "tsc",
     "build:binary": "bun scripts/build-binary.ts",
     "smoke:binary": "bun scripts/smoke-binary.ts",
-    "sync:webapp": "bun scripts/sync-webapp.ts",
+    "build:webapp": "cd webapp && npm ci && npm run build:web",
     "prepare": "npm run build",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
