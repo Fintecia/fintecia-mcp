@@ -1,3 +1,4 @@
+import { beforeEach, describe, expect, it, jest } from "bun:test";
 import { premiumUnlockRoute } from "../../src/onboard/routes.js";
 
 describe("premiumUnlockRoute — contrato HTTP", () => {

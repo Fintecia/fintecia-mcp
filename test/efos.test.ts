@@ -1,3 +1,4 @@
+import { describe, expect, jest, test } from "bun:test";
 import { PublicLookupClient, normalizeRfc } from "../src/public/lookup.js";
 
 describe("normalizeRfc", () => {

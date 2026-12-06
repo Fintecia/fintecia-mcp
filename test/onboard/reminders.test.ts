@@ -1,3 +1,4 @@
+import { beforeEach, describe, expect, it, jest } from "bun:test";
 import { remindersRoute } from "../../src/onboard/routes.js";
 
 describe("remindersRoute — contrato HTTP", () => {

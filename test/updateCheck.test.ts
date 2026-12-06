@@ -1,4 +1,4 @@
-import type { Mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test, type Mock } from "bun:test";
 import { checkForUpdate, isNewerVersion, type UpdateCheckDeps } from "../src/updateCheck.js";
 
 function deps(overrides: Partial<UpdateCheckDeps> = {}): UpdateCheckDeps {

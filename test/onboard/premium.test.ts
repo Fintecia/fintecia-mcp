@@ -1,3 +1,4 @@
+import { beforeEach, describe, expect, it, jest } from "bun:test";
 import { parsePremiumRfc, premiumUnlock } from "../../src/onboard/premium.js";
 import type { FielMaterial } from "../../src/sat/fielProvider.js";
 

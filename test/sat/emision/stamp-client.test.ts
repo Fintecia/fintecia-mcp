@@ -1,3 +1,4 @@
+import { describe, expect, it, jest } from "bun:test";
 import { makeStampViaBackend } from "../../../src/sat/emision/stamp-client.js";
 
 const BASE_URL = "https://api.example";
