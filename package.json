@@ -45,7 +45,7 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "jest",
+    "test": "bun test",
     "hooks:install": "bash scripts/install-hooks.sh",
     "hooks:test": "bash scripts/test-hooks.sh",
     "test:smoke": "tsx test/smoke/fiel.smoke.ts && tsx test/smoke/onboard.smoke.ts && tsx test/smoke/descarga.smoke.ts && tsx test/smoke/handlers.smoke.ts && tsx test/smoke/telemetry-events.smoke.ts && tsx test/smoke/agent-detection.smoke.ts && tsx test/smoke/cfdi-seal.smoke.ts",
@@ -64,12 +64,10 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/jest": "^29.5.0",
+    "@types/bun": "^1.4.5",
     "@types/node": "^22.0.0",
     "@types/qrcode": "^1.5.6",
     "eslint": "^9.0.0",
-    "jest": "^29.7.0",
-    "ts-jest": "^29.1.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.0.0"

@@ -1,3 +1,4 @@
+import type { Mock } from "bun:test";
 import {
   sendFacturaEmail,
   facturaSubject,
@@ -9,12 +10,12 @@ const PDF = Buffer.from("%PDF-1.4 fake pdf");
 const BASE_URL = "https://app.fintecia.com.mx";
 
 /** Fetch 200 cuyo body JSON es `body`. */
-function jsonFetch(body: unknown): jest.Mock {
+function jsonFetch(body: unknown): Mock {
   return jest.fn(async () => ({
     ok: true,
     status: 200,
     json: async () => body,
-  })) as unknown as jest.Mock;
+  })) as unknown as Mock;
 }
 
 const baseDeps = {

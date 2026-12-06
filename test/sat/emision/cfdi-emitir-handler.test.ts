@@ -1,3 +1,4 @@
+import type { Mock } from "bun:test";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +25,7 @@ const RFC = "ABC831011XYZ"; // RFC real del fiel.cer de test
 
 // Mock del fetch que distingue el POST de timbre (stamp, vía backend) del POST
 // de upload del extracto. En el flujo `cfdi_emitir` el stamp va primero.
-function makeFetchFn(opts: { uploadFails?: boolean } = {}): jest.Mock {
+function makeFetchFn(opts: { uploadFails?: boolean } = {}): Mock {
   return jest.fn(async (url: unknown) => {
     const u = String(url);
     if (u.endsWith("/api/v1/mcp/stamp")) {
