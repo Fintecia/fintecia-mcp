@@ -33,7 +33,7 @@ Esta es una **versión temprana**. Lo disponible hoy:
 
 ## Requisitos
 
-- **Node.js 20 o superior.**
+- **Node.js 20 o superior** — solo si instalás vía npm. El binario standalone no lo necesita.
 - **Cuenta de Fintecia** para las herramientas `fintecia_*` (login con Google).
 - **e-firma** (`.cer` + `.key` + contraseña) solo si quieres descargar CFDIs del SAT.
   Sin e-firma, las consultas públicas y las de tu cuenta siguen funcionando.
@@ -42,12 +42,26 @@ Esta es una **versión temprana**. Lo disponible hoy:
 
 ### 1. Instalar el servidor
 
+**Opción A — binario standalone (sin Node ni npm, recomendada):**
+
+Descargá el ejecutable para tu plataforma desde las [Releases de GitHub](https://github.com/Fintecia/fintecia-mcp/releases/latest):
+
+- **Windows**: `fintecia-mcp-windows-x64.exe`
+- **Linux**: `fintecia-mcp-linux-x64`
+
+No hace falta instalar Node ni npm. Mové el binario a una carpeta que esté en tu
+`PATH` (o agregá su ubicación al `PATH`) y registralo en tu cliente MCP como
+`fintecia-mcp`.
+
+**Opción B — vía npm (usuarios técnicos):**
+
 ```bash
 npm install -g fintecia
 ```
 
 Esto deja el binario **`fintecia-mcp`** en tu `PATH` (apuntando a `dist/index.js`,
 definido en `package.json` `bin`). No hace falta clonar el repo ni compilar.
+Requiere Node.js 20 o superior.
 
 ### 2. Registrar el servidor en tu cliente MCP
 
