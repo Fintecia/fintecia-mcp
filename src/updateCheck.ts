@@ -23,6 +23,8 @@ export interface UpdateCheckDeps {
   readLastCheck: () => number | null;
   writeLastCheck: (ts: number) => void;
   now: () => number;
+  /** Instrucción de actualización que se muestra en el aviso (npm vs binario). */
+  updateHint: string;
 }
 
 function updateCheckFile(): string {
@@ -44,6 +46,27 @@ function defaultGetLatestVersion(): Promise<string | null> {
       },
     );
   });
+}
+
+/**
+ * Última versión publicada como release de GitHub (canal de distribución del
+ * binario standalone). Devuelve el tag sin el prefijo `v`, o null si no se
+ * pudo obtener (best-effort, igual que `npm view`).
+ */
+export function getLatestVersionFromGithub(): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  return fetch("https://api.github.com/repos/Fintecia/fintecia-mcp/releases/latest", {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "fintecia-mcp",
+    },
+    signal: controller.signal,
+  })
+    .then((res) => (res.ok ? (res.json() as Promise<{ tag_name?: string }>) : null))
+    .then((data) => data?.tag_name?.replace(/^v/, "") ?? null)
+    .catch(() => null)
+    .finally(() => clearTimeout(timer));
 }
 
 function defaultGetInstalledVersion(): string | null {
@@ -87,6 +110,7 @@ const defaultDeps: UpdateCheckDeps = {
   readLastCheck: defaultReadLastCheck,
   writeLastCheck: defaultWriteLastCheck,
   now: () => Date.now(),
+  updateHint: "npm install -g fintecia",
 };
 
 /**
@@ -149,7 +173,7 @@ export async function checkForUpdate(deps: Partial<UpdateCheckDeps> = {}): Promi
 
   if (isNewerVersion(installed, latest)) {
     console.error(
-      `hay una versión nueva (v${installed} → v${latest}). Actualiza con: npm install -g fintecia`,
+      `hay una versión nueva (v${installed} → v${latest}). Actualiza con: ${resolved.updateHint}`,
     );
   }
 }
