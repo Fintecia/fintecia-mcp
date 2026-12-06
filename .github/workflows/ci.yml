@@ -125,6 +125,11 @@ jobs:
       - name: Smoke tests (nodecfdi ESM)
         run: npm run test:smoke
 
+      # Compila el binario standalone (Linux) y verifica que arranca y reporta
+      # la versión inyectada (issue #50 follow-up).
+      - name: Binary smoke
+        run: npm run smoke:binary
+
       - name: Build
         run: npm run build
 
