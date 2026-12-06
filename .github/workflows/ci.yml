@@ -109,6 +109,10 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
       - name: Install
         run: npm ci --ignore-scripts
 

@@ -45,6 +45,10 @@ jobs:
         env:
           GITHUB_REF: ${{ github.ref }}
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
       - name: Install
         run: npm ci --ignore-scripts
 
@@ -53,6 +57,11 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # Binarios standalone (issue #50): Linux + Windows x64, sin Node ni Bun
+      # en la máquina del usuario. La versión se inyecta en build time.
+      - name: Build binaries
+        run: npm run build:binary
 
       # Trusted Publishing (OIDC): npm exchanges the GitHub OIDC token for a
       # short-lived publish token. Token-free — no NPM_TOKEN, no .npmrc, no
@@ -67,5 +76,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          files: |
+            dist/fintecia-mcp-linux-x64
+            dist/fintecia-mcp-windows-x64.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

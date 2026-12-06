@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, describe, expect, jest, test, type Mock } from "bun:test";
 import { checkForUpdate, isNewerVersion, type UpdateCheckDeps } from "../src/updateCheck.js";
 
 function deps(overrides: Partial<UpdateCheckDeps> = {}): UpdateCheckDeps {
@@ -49,7 +50,7 @@ describe("isNewerVersion", () => {
 });
 
 describe("checkForUpdate", () => {
-  let errorSpy: jest.SpyInstance;
+  let errorSpy: Mock;
   const prevEnv = process.env.FINTECIA_UPDATE_CHECK;
 
   beforeEach(() => {

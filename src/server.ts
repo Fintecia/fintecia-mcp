@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Server } from "node:http";
@@ -16,15 +13,11 @@ import { KeychainFielProvider } from "./sat/keychainFielProvider.js";
 import { KeychainCifradoKey } from "./sat/cifradoKey.js";
 import { cifradoBinarioLazy } from "./sat/cifrado.js";
 import { API_BASE_URL, FIREBASE_WEB_CONFIG } from "./auth/firebaseConfig.js";
+import { resolveVersion } from "./version.js";
 
-// Versión del servidor: leída de package.json (fuente única), no hardcodeada.
-// `dist/server.js` resuelve `../package.json` a la raíz del paquete publicado.
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PKG_VERSION = (
-  JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as {
-    version: string;
-  }
-).version;
+// Versión del servidor: leída de package.json (fuente única) en el paquete
+// npm; inyectada en build time en el binario compilado (ver src/version.ts).
+const PKG_VERSION = resolveVersion();
 
 /**
  * Overridable dependencies for `createServer`. Used by tests (and the smoke
