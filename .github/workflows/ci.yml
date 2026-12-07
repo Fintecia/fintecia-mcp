@@ -98,6 +98,33 @@ jobs:
             exit 1
           fi
 
+  # Gate de la webapp (Expo, mcp/webapp/): lint + typecheck. El build web
+  # (expo export) ya corre en el release; acá se evita pushear una webapp que
+  # no typechequea o no lintea. No hay test runner todavía (sin script `test`).
+  webapp:
+    name: Webapp (lint + typecheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+
+      - name: Install webapp deps
+        run: npm ci
+        working-directory: webapp
+
+      - name: Typecheck
+        run: npm run typecheck
+        working-directory: webapp
+
+      - name: Lint
+        run: npm run lint
+        working-directory: webapp
+
   ci:
     name: Build, test, audit
     runs-on: ubuntu-latest

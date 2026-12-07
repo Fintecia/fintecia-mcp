@@ -18,9 +18,18 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 
 // Seed empaquetada (Fase 1 del asset OTA): si el build web de la webapp existe
 // en `webapp/dist/`, se embebe en el binario. Si no, el binario sirve el login
-// HTML de fallback.
+// HTML de fallback. En release (`FINTECIA_REQUIRE_SEED=1`) falla fast si la
+// seed falta, para no publicar un binario sin webapp embebida.
 const webappDist = join(root, "webapp", "dist");
-const assets = existsSync(join(webappDist, "index.html")) ? [webappDist] : [];
+const seedIndex = join(webappDist, "index.html");
+const assets = existsSync(seedIndex) ? [webappDist] : [];
+if (process.env.FINTECIA_REQUIRE_SEED === "1" && assets.length === 0) {
+  console.error(
+    "✗ FINTECIA_REQUIRE_SEED=1 pero webapp/dist/index.html no existe — " +
+      "builda la webapp antes (npm run build:webapp).",
+  );
+  process.exit(1);
+}
 
 const targets: { target: "bun-linux-x64" | "bun-windows-x64"; outfile: string }[] = [
   { target: "bun-linux-x64", outfile: join(root, "dist", "fintecia-mcp-linux-x64") },
