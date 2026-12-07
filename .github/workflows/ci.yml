@@ -125,6 +125,10 @@ jobs:
         run: npm run lint
         working-directory: webapp
 
+      - name: Test
+        run: npm test -- --ci
+        working-directory: webapp
+
   ci:
     name: Build, test, audit
     runs-on: ubuntu-latest
