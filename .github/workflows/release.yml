@@ -65,8 +65,12 @@ jobs:
 
       # Binarios standalone (issue #50): Linux + Windows x64, sin Node ni Bun
       # en la máquina del usuario. La versión se inyecta en build time.
+      # FINTECIA_REQUIRE_SEED=1 fuerza que la webapp esté embebida (fail-fast
+      # si el paso "Build webapp" no dejó webapp/dist/index.html).
       - name: Build binaries
         run: npm run build:binary
+        env:
+          FINTECIA_REQUIRE_SEED: "1"
 
       # Trusted Publishing (OIDC): npm exchanges the GitHub OIDC token for a
       # short-lived publish token. Token-free — no NPM_TOKEN, no .npmrc, no

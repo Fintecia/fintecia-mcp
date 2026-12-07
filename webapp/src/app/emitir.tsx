@@ -79,7 +79,15 @@ export default function EmitirScreen() {
 
   const selected = clients.find((c) => c.id === clientId) ?? null;
 
-  const base = (Number(cantidad) || 0) * (Number(valorUnitario) || 0);
+  const cantidadNum = Number(cantidad);
+  const valorNum = Number(valorUnitario);
+  // Guard de monto: la cantidad y el valor unitario deben ser números finitos
+  // y estrictamente positivos. El producto `base <= 0` por sí solo no atrapa el
+  // caso cantidad<0 && valorUnitario<0 (base positiva, pero sin sentido).
+  const cantidadValida = Number.isFinite(cantidadNum) && cantidadNum > 0;
+  const valorValido = Number.isFinite(valorNum) && valorNum > 0;
+
+  const base = (cantidadValida ? cantidadNum : 0) * (valorValido ? valorNum : 0);
   const isExento = ivaTipo === 'exento';
   const tasaOCuota = ivaTipo === '16' ? 0.16 : ivaTipo === '0' ? 0 : null;
   const ivaImporte = isExento ? 0 : base * (tasaOCuota ?? 0);
@@ -89,8 +97,16 @@ export default function EmitirScreen() {
     : [{ impuesto: '002', tipoFactor: 'Tasa', tasaOCuota, base, importe: ivaImporte }];
 
   const emitir = async () => {
-    if (!selected || !descripcion || base <= 0) {
-      setError('Elegí un cliente y completá el concepto con un monto válido.');
+    if (!selected) {
+      setError('Elegí un cliente antes de facturar.');
+      return;
+    }
+    if (!descripcion.trim()) {
+      setError('Completá la descripción del concepto.');
+      return;
+    }
+    if (!cantidadValida || !valorValido) {
+      setError('La cantidad y el valor unitario deben ser números mayores a cero.');
       return;
     }
     setSending(true);
@@ -113,10 +129,10 @@ export default function EmitirScreen() {
           conceptos: [
             {
               claveProdServ,
-              cantidad: Number(cantidad),
+              cantidad: cantidadNum,
               claveUnidad: 'E48',
               descripcion,
-              valorUnitario: Number(valorUnitario),
+              valorUnitario: valorNum,
               objetoImp: '02',
               traslados,
             },
