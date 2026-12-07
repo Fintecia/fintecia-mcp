@@ -58,6 +58,11 @@ jobs:
       - name: Test
         run: npm test
 
+      # Seed empaquetada: builda la webapp web (expo export) que el binario
+      # embebe como seed (Fase 1 del asset OTA).
+      - name: Build webapp
+        run: npm run build:webapp
+
       # Binarios standalone (issue #50): Linux + Windows x64, sin Node ni Bun
       # en la máquina del usuario. La versión se inyecta en build time.
       - name: Build binaries
