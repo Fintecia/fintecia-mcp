@@ -9,6 +9,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { failFastMissingSeed } from "./build-binary-lib.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -22,8 +23,9 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 // seed falta, para no publicar un binario sin webapp embebida.
 const webappDist = join(root, "webapp", "dist");
 const seedIndex = join(webappDist, "index.html");
-const assets = existsSync(seedIndex) ? [webappDist] : [];
-if (process.env.FINTECIA_REQUIRE_SEED === "1" && assets.length === 0) {
+const seedExists = existsSync(seedIndex);
+const assets = seedExists ? [webappDist] : [];
+if (failFastMissingSeed(process.env.FINTECIA_REQUIRE_SEED, seedExists)) {
   console.error(
     "✗ FINTECIA_REQUIRE_SEED=1 pero webapp/dist/index.html no existe — " +
       "builda la webapp antes (npm run build:webapp).",

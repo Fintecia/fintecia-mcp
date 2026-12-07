@@ -9,6 +9,7 @@ import {
   Linking,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { esMontoPositivo, mensajeErrorEmision } from '../lib/validar-factura';
 
 interface Client {
   id: string;
@@ -81,11 +82,8 @@ export default function EmitirScreen() {
 
   const cantidadNum = Number(cantidad);
   const valorNum = Number(valorUnitario);
-  // Guard de monto: la cantidad y el valor unitario deben ser números finitos
-  // y estrictamente positivos. El producto `base <= 0` por sí solo no atrapa el
-  // caso cantidad<0 && valorUnitario<0 (base positiva, pero sin sentido).
-  const cantidadValida = Number.isFinite(cantidadNum) && cantidadNum > 0;
-  const valorValido = Number.isFinite(valorNum) && valorNum > 0;
+  const cantidadValida = esMontoPositivo(cantidad);
+  const valorValido = esMontoPositivo(valorUnitario);
 
   const base = (cantidadValida ? cantidadNum : 0) * (valorValido ? valorNum : 0);
   const isExento = ivaTipo === 'exento';
@@ -97,18 +95,18 @@ export default function EmitirScreen() {
     : [{ impuesto: '002', tipoFactor: 'Tasa', tasaOCuota, base, importe: ivaImporte }];
 
   const emitir = async () => {
-    if (!selected) {
-      setError('Elegí un cliente antes de facturar.');
+    const error = mensajeErrorEmision({
+      selected: selected !== null,
+      descripcion,
+      cantidad,
+      valorUnitario,
+    });
+    if (error) {
+      setError(error);
       return;
     }
-    if (!descripcion.trim()) {
-      setError('Completá la descripción del concepto.');
-      return;
-    }
-    if (!cantidadValida || !valorValido) {
-      setError('La cantidad y el valor unitario deben ser números mayores a cero.');
-      return;
-    }
+    // `mensajeErrorEmision` ya garantizó que hay cliente (narrowing para TS).
+    const cliente = selected!;
     setSending(true);
     setError(null);
     setResult(null);
@@ -120,11 +118,11 @@ export default function EmitirScreen() {
           emisorRfc: rfc,
           emisorRegimenFiscal: regimen,
           receptor: {
-            rfc: selected.rfc,
-            nombre: selected.razonSocial,
-            codigoPostal: selected.codigoPostal,
-            regimenFiscalReceptor: selected.regimenFiscalReceptor,
-            usoCfdi: selected.usoCfdi,
+            rfc: cliente.rfc,
+            nombre: cliente.razonSocial,
+            codigoPostal: cliente.codigoPostal,
+            regimenFiscalReceptor: cliente.regimenFiscalReceptor,
+            usoCfdi: cliente.usoCfdi,
           },
           conceptos: [
             {
