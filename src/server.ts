@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Server } from "node:http";
 import { TOOLS } from "./tools.js";
-import { createHandlers, startAutoDownloadIfEnabled, type HandlerDeps, type ToolHandler } from "./handlers.js";
+import { createHandlers, startAutoDownloadIfEnabled, triggerDownloadForRfc, type HandlerDeps, type ToolHandler } from "./handlers.js";
 import { FINANCIALS_GLOSSARY } from "./glossary.js";
 import { TelemetryClient, type TelemetryClientConfig } from "./telemetry/client.js";
 import { SessionStore } from "./auth/session.js";
@@ -148,6 +148,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
           undefined,
           () => telemetry.emit("fiel_loaded"),
           deps.cifradoBinario,
+          (rfc) => triggerDownloadForRfc(deps, rfc),
         );
       }
       return {

@@ -794,3 +794,31 @@ export function startAutoDownloadIfEnabled(
     onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }),
   });
 }
+
+/**
+ * Descarga puntual de los CFDI (emitidos + recibidos) de un RFC — disparada
+ * tras el desbloqueo de premium (auto-track). La e-firma ya está local (se usó
+ * para el challenge); acá se descarga el periodo reciente y se sube al backend
+ * (mismo flujo que la auto-descarga mcp #21). Sin material o sin `uploadBaseUrl`
+ * es un no-op silencioso (best-effort: el usuario puede descargar manualmente).
+ */
+export async function triggerDownloadForRfc(
+  deps: HandlerDeps,
+  rfc: string,
+  opts: { daysBack?: number } = {},
+): Promise<void> {
+  const daysBack = opts.daysBack ?? 30;
+  const hasta = new Date().toISOString().slice(0, 10);
+  const desde = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const jobStore = deps.jobStore ?? new InMemoryJobStore();
+  const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
+  const material = await fielProvider.load(rfc).catch(() => null);
+  if (!material) return;
+
+  const args: DownloadArgs = { tipo: "ambos", desde, hasta, rfc };
+  const job = jobStore.create({ tipo: "ambos", desde, hasta, rfc });
+  await runDownloadJob(job, material, args, { deps, jobStore });
+}
