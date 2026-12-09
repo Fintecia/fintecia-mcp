@@ -7,7 +7,7 @@ import path from "node:path";
 const cer = readFileSync(path.resolve("test/fixtures/fiel.cer"), "utf8");
 const key = readFileSync(path.resolve("test/fixtures/fiel.key"), "utf8");
 
-const { info } = inspectFiel(cer, key, "");
+const { info } = inspectFiel(cer, key, "test-password");
 
 if (info.rfc !== "ABC831011XYZ") {
   throw new Error(`expected RFC ABC831011XYZ, got ${info.rfc}`);

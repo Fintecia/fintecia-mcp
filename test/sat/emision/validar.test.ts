@@ -12,7 +12,7 @@ const KEY = readFileSync(
   path.resolve(process.cwd(), "test/fixtures/fiel.key"),
   "utf8",
 );
-const credential = Credential.create(CER, KEY, "");
+const credential = Credential.create(CER, KEY, "test-password");
 
 const XML = `<?xml version="1.0" encoding="UTF-8"?>
 <cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" Version="4.0" Fecha="2026-12-02T12:00:00" Sello="" FormaPago="03" NoCertificado="00001000000000000001" SubTotal="2000.00" Moneda="MXN" Total="2320.00" TipoDeComprobante="I" Exportacion="01" MetodoPago="PUE" LugarExpedicion="97000">

@@ -10,7 +10,7 @@ import {
 import { FileEmitidosStore } from "../../../src/sat/emision/emitidos-store.js";
 import type { FielMaterial } from "../../../src/sat/fielProvider.js";
 
-// Fixture CSD/FIEL de test (PKCS#8 PEM sin password) — ejercita el crypto real.
+// Fixture CSD/FIEL de test (PKCS#8 PEM cifrado, password `test-password`) — ejercita el crypto real.
 const CER = readFileSync(
   path.resolve(process.cwd(), "test/fixtures/fiel.cer"),
   "utf8",
@@ -28,7 +28,7 @@ const XML_TIMBRADO = readFileSync(
 const FIXTURE_UUID = "6128396f-c09b-4ec6-8697-43d6e6ec1e51";
 const FIXTURE_RFC = "ABC831011XYZ"; // RFC real del fiel.cer de test
 
-const material: FielMaterial = { cer: CER, key: KEY, password: "" };
+const material: FielMaterial = { cer: CER, key: KEY, password: "test-password" };
 
 const input: FacturarInput = {
   emisorRfc: FIXTURE_RFC,

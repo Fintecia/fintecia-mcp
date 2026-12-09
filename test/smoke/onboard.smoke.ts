@@ -46,7 +46,7 @@ try {
   const res = await fetch(`${url}/fiel`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cerB64, keyB64, password: "" }),
+    body: JSON.stringify({ cerB64, keyB64, password: "test-password" }),
   });
   const body = (await res.json()) as { ok: boolean; rfc?: string; error?: string };
   if (!body.ok || body.rfc !== "ABC831011XYZ") {
@@ -64,7 +64,7 @@ try {
   const bad = await fetch(`${url}/fiel`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ cerB64, keyB64: Buffer.from("corrupt").toString("base64"), password: "" }),
+    body: JSON.stringify({ cerB64, keyB64: Buffer.from("corrupt").toString("base64"), password: "test-password" }),
   });
   if (bad.status !== 400) throw new Error("expected 400 on corrupt key");
 
@@ -84,7 +84,7 @@ try {
   const relinkRes = await fetch(`${url}/refiel`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ rfc: "ABC831011XYZ", password: "" }),
+    body: JSON.stringify({ rfc: "ABC831011XYZ", password: "test-password" }),
   });
   const relink = (await relinkRes.json()) as { ok: boolean; rfc?: string };
   if (!relink.ok || relink.rfc !== "ABC831011XYZ") {

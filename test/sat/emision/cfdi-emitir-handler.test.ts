@@ -102,7 +102,7 @@ describe("cfdi_emitir handler (T10)", () => {
 
   it("emite, sube el extracto y devuelve uuid + status", async () => {
     const fielProvider = new InMemoryFielProvider();
-    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "test-password" }, "csd");
 
     const fetchFn = makeFetchFn();
 
@@ -183,7 +183,7 @@ describe("cfdi_emitir handler (T10)", () => {
 
   it("no lanza si el upload falla (devuelve uuid + uploadStatus failed)", async () => {
     const fielProvider = new InMemoryFielProvider();
-    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "test-password" }, "csd");
 
     // El stamp responde OK (vía backend) pero el upload del extracto falla.
     const fetchFn = makeFetchFn({ uploadFails: true });
@@ -207,7 +207,7 @@ describe("cfdi_emitir handler (T10)", () => {
 
   it("replay idempotente: el mismo key no re-timbra", async () => {
     const fielProvider = new InMemoryFielProvider();
-    fielProvider.set(RFC, { cer: CER, key: KEY, password: "" }, "csd");
+    fielProvider.set(RFC, { cer: CER, key: KEY, password: "test-password" }, "csd");
 
     const idemDir = mkdtempSync(path.join(tmpdir(), "idem-handler-"));
     const idempotencyStore = new FileIdempotencyStore(path.join(idemDir, "idem.json"));
