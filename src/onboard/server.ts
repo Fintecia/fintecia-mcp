@@ -315,6 +315,7 @@ export function startOnboardServer(
   keychain: Keychain = detectKeychain(process.platform),
   onFielLoaded: () => void = () => {},
   cifrado?: CifradoBinario,
+  onPremiumUnlocked?: (rfc: string) => void | Promise<void>,
 ): Promise<{ server: Server; url: string }> {
   return new Promise((resolve) => {
     // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
@@ -496,6 +497,58 @@ export function startOnboardServer(
           try {
             const raw = await readBody(req);
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/clients`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Proxy del link de taxpayer (onboarding general PF). La webapp le pega
+        // acá (same-origin) y el MCP reenvía al backend
+        // `POST /api/v1/mcp/taxpayer/link` con el ID token. Captura RFC + razón
+        // social + C.P. + régimen fiscal (cualquier contribuyente PF).
+        if (req.method === "POST" && req.url === "/api/taxpayer-link") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Proxy del resumen anual de deducciones (premium) al backend. La webapp
+        // le pega acá (same-origin) y el MCP reenvía con el ID token.
+        if (req.method === "POST" && req.url === "/api/deducciones-anual") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/deducciones-anual`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
@@ -695,12 +748,14 @@ export function startOnboardServer(
         // nunca sale de la máquina: solo viaja la firma + el `.cer` (público).
         if (req.method === "POST" && req.url === "/api/premium-unlock") {
           const fielProvider = new KeychainFielProvider(store, keychain);
+          let unlockedRfc: string | null = null;
           const result = await premiumUnlockRoute({
             idToken: session.idToken,
             limiterAllow: () => premiumLimiter.allow(),
             readBody: () => readBody(req),
-            unlock: (rfc) =>
-              premiumUnlock(rfc, {
+            unlock: (rfc) => {
+              unlockedRfc = rfc;
+              return premiumUnlock(rfc, {
                 getNonce: async () => {
                   const res = await fetch(`${API_BASE_URL}/api/v1/mcp/efirma-reto`, {
                     method: "POST",
@@ -723,9 +778,16 @@ export function startOnboardServer(
                   });
                   return { status: res.status, body: await res.json() };
                 },
-              }),
+              });
+            },
           });
           send(result.status, result.body);
+          // Auto-track: tras desbloquear premium (e-firma probada), disparar la
+          // descarga de los CFDI del RFC (best-effort, fire-and-forget). El
+          // backend ya tiene el RFC vinculado vía `runDownloadJob`.
+          if (result.status >= 200 && result.status < 300 && onPremiumUnlocked && unlockedRfc) {
+            void Promise.resolve(onPremiumUnlocked(unlockedRfc)).catch(() => {});
+          }
           return;
         }
 
