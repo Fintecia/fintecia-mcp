@@ -3,20 +3,30 @@ import { View, Text, TextInput, Pressable, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 
 /**
- * Régimen fiscal (catálogo SAT `c_RegimenFiscal`). Claves fijas para el
- * onboarding del receptor; la validación contra el SAT es follow-up.
+ * Régimen fiscal (catálogo SAT `c_RegimenFiscal`, CFDI 4.0). Claves vigentes
+ * que aplican a Persona Física — la plataforma atiende a CUALQUIER
+ * contribuyente PF. La validación contra el SAT es follow-up.
  */
 const REGIMENES = [
   { clave: '605', label: 'Sueldos y salarios' },
-  { clave: '612', label: 'Actividad empresarial' },
-  { clave: '626', label: 'RESICO PF' },
-  { clave: '621', label: 'RIF' },
+  { clave: '606', label: 'Arrendamiento' },
+  { clave: '607', label: 'Enajenación o adquisición de bienes' },
+  { clave: '608', label: 'Demás ingresos' },
+  { clave: '610', label: 'Residente en el extranjero' },
+  { clave: '611', label: 'Ingresos por dividendos' },
+  { clave: '612', label: 'Actividad empresarial y profesional' },
+  { clave: '614', label: 'Ingresos por intereses' },
+  { clave: '615', label: 'Ingresos por premios' },
+  { clave: '616', label: 'Sin obligaciones fiscales' },
+  { clave: '621', label: 'Incorporación fiscal (RIF)' },
+  { clave: '625', label: 'Plataformas tecnológicas' },
+  { clave: '626', label: 'RESICO' },
 ] as const;
 
 type RegimenClave = (typeof REGIMENES)[number]['clave'];
 
-// RFC: 12 caracteres (persona física) o 13 (persona moral), alfanumérico.
-const RFC_PF_RE = /^[A-ZÑ&]{4}\d{6}[A-Z0-9]{2}$/;
+// RFC: 13 caracteres (persona física) o 12 (persona moral), alfanumérico.
+const RFC_PF_RE = /^[A-ZÑ&]{4}\d{6}[A-Z0-9]{3}$/;
 const RFC_PM_RE = /^[A-ZÑ&]{3}\d{6}[A-Z0-9]{3}$/;
 // Código postal: exactamente 5 dígitos.
 const CP_RE = /^\d{5}$/;
@@ -45,8 +55,9 @@ export default function ReceptorOnboardScreen() {
   const [regimen, setRegimen] = useState<RegimenClave | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Capturado | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const submit = () => {
+  const submit = async () => {
     const rfcNorm = rfc.trim().toUpperCase();
     const razonNorm = razonSocial.trim();
     const cpNorm = codigoPostal.trim();
@@ -56,7 +67,7 @@ export default function ReceptorOnboardScreen() {
       return;
     }
     if (!isValidRfc(rfcNorm)) {
-      setError('RFC inválido: 12 caracteres (persona física) o 13 (persona moral).');
+      setError('RFC inválido: 13 caracteres (persona física) o 12 (persona moral).');
       return;
     }
     if (!razonNorm) {
@@ -73,9 +84,30 @@ export default function ReceptorOnboardScreen() {
     }
 
     setError(null);
+    setSaving(true);
 
-    // TODO(T-followup): persistir el perfil receptor en el backend
-    setDone({ rfc: rfcNorm, razonSocial: razonNorm, codigoPostal: cpNorm, regimen });
+    try {
+      const res = await fetch('/api/taxpayer-link', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          rfc: rfcNorm,
+          razonSocial: razonNorm,
+          regimenFiscal: regimen,
+          codigoPostal: cpNorm,
+        }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ? `No se pudo guardar: ${data.error}` : 'No se pudo guardar el perfil.');
+        return;
+      }
+      setDone({ rfc: rfcNorm, razonSocial: razonNorm, codigoPostal: cpNorm, regimen });
+    } catch {
+      setError('Error de conexión al guardar el perfil.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -95,17 +127,17 @@ export default function ReceptorOnboardScreen() {
         </View>
 
         <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">
-          Perfil receptor
+          Perfil fiscal
         </Text>
         <Text className="mt-1.5 mb-4 text-sm leading-relaxed text-[#6B7280]">
-          Completá tu perfil para recibir facturas. No necesitás e-firma ni CSD.
+          Completá tu perfil fiscal para usar Fintecia. No necesitás e-firma ni CSD.
         </Text>
 
         {done ? (
           <View className="gap-4">
             <View className="rounded-lg bg-[#EAF6EE] p-3">
               <Text className="text-sm font-semibold text-[#1B873B]">
-                Perfil receptor capturado ✓
+                Perfil capturado ✓
               </Text>
             </View>
 
@@ -202,9 +234,14 @@ export default function ReceptorOnboardScreen() {
 
             <Pressable
               onPress={submit}
-              className="mt-1 items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
+              disabled={saving}
+              className={`mt-1 items-center rounded-[10px] py-3 active:bg-[#0842A0] ${
+                saving ? 'bg-[#A8C3E8]' : 'bg-[#0B57D0]'
+              }`}
             >
-              <Text className="text-[15px] font-semibold text-white">Guardar perfil</Text>
+              <Text className="text-[15px] font-semibold text-white">
+                {saving ? 'Guardando…' : 'Guardar perfil'}
+              </Text>
             </Pressable>
 
             {error ? (
@@ -214,8 +251,8 @@ export default function ReceptorOnboardScreen() {
         )}
 
         <Text className="mt-4 text-xs leading-relaxed text-[#6B7280]">
-          El receptor no requiere e-firma ni CSD: solo su perfil fiscal (RFC, razón social,
-          C.P. y régimen).
+          Solo necesitás tu perfil fiscal (RFC, razón social, C.P. y régimen); sin e-firma ni
+          CSD.
         </Text>
       </View>
     </ScrollView>
