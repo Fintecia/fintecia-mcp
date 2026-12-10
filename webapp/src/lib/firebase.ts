@@ -9,6 +9,8 @@
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import {
+  browserPopupRedirectResolver,
+  connectAuthEmulator,
   initializeAuth,
   inMemoryPersistence,
   type Auth,
@@ -16,6 +18,7 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
 } from "firebase/auth";
+import { isLocalOrigin } from "./env";
 
 export const firebaseConfig = {
   apiKey: "AIzaSyAt1DR0jI8h9GqaPo8kaSwVNL_4Hb3IhL8",
@@ -34,6 +37,14 @@ export function getFirebaseApp(): FirebaseApp {
 let authInstance: Auth | null = null;
 
 /**
+ * Auth emulator URL para desarrollo local (loopback del MCP). Configurable vía
+ * `EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR` (Metro la inlina en build); default = el
+ * Auth emulator de Firebase (`127.0.0.1:9099`, igual que el default del MCP).
+ */
+const AUTH_EMULATOR_URL =
+  process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR ?? "http://127.0.0.1:9099";
+
+/**
  * Auth con `inMemoryPersistence`: el auth state (refresh token) NO se persiste
  * en localStorage/IndexedDB. El MCP guarda la sesión en memoria y refresca el
  * token; la webapp solo usa el auth durante el login (popup → handback) y no
@@ -43,7 +54,13 @@ export function getFirebaseAuth(): Auth {
   if (authInstance) return authInstance;
   authInstance = initializeAuth(getFirebaseApp(), {
     persistence: inMemoryPersistence,
+    // Requerido para `signInWithPopup`: sin resolver, `_popupRedirectResolver`
+    // queda null y el popup tira `auth/argument-error`.
+    popupRedirectResolver: browserPopupRedirectResolver,
   });
+  if (isLocalOrigin()) {
+    connectAuthEmulator(authInstance, AUTH_EMULATOR_URL);
+  }
   return authInstance;
 }
 

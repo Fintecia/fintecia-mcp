@@ -10,7 +10,7 @@ import { buildQueryParameters, createService } from "../../src/sat/descarga.js";
 const cer = readFileSync(path.resolve("test/fixtures/fiel.cer"), "utf8");
 const key = readFileSync(path.resolve("test/fixtures/fiel.key"), "utf8");
 
-const { fiel } = inspectFiel(cer, key, "");
+const { fiel } = inspectFiel(cer, key, "test-password");
 
 // 1. Service seam: FielRequestBuilder + HttpsWebClient + Service all construct.
 const service = createService(fiel, 60_000);

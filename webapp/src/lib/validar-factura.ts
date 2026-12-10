@@ -28,10 +28,10 @@ export function mensajeErrorEmision(params: {
   valorUnitario: string;
 }): string | null {
   if (!params.selected) {
-    return 'Elegí un cliente antes de facturar.';
+    return 'Elige un cliente antes de facturar.';
   }
   if (!params.descripcion.trim()) {
-    return 'Completá la descripción del concepto.';
+    return 'Completa la descripción del concepto.';
   }
   if (
     !esMontoPositivo(params.cantidad) ||

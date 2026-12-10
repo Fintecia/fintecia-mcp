@@ -71,7 +71,7 @@ export default function ReceptorOnboardScreen() {
       return;
     }
     if (!razonNorm) {
-      setError('Ingresá la razón social.');
+      setError('Ingresa la razón social.');
       return;
     }
     if (!CP_RE.test(cpNorm)) {
@@ -79,7 +79,7 @@ export default function ReceptorOnboardScreen() {
       return;
     }
     if (!regimen) {
-      setError('Seleccioná el régimen fiscal.');
+      setError('Selecciona el régimen fiscal.');
       return;
     }
 
@@ -130,7 +130,7 @@ export default function ReceptorOnboardScreen() {
           Perfil fiscal
         </Text>
         <Text className="mt-1.5 mb-4 text-sm leading-relaxed text-[#6B7280]">
-          Completá tu perfil fiscal para usar Fintecia. No necesitás e-firma ni CSD.
+          Completa tu perfil fiscal para usar Fintecia. No necesitas e-firma ni CSD.
         </Text>
 
         {done ? (
@@ -251,7 +251,7 @@ export default function ReceptorOnboardScreen() {
         )}
 
         <Text className="mt-4 text-xs leading-relaxed text-[#6B7280]">
-          Solo necesitás tu perfil fiscal (RFC, razón social, C.P. y régimen); sin e-firma ni
+          Solo necesitas tu perfil fiscal (RFC, razón social, C.P. y régimen); sin e-firma ni
           CSD.
         </Text>
       </View>

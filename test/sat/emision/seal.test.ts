@@ -8,7 +8,7 @@ import {
 } from "../../../src/sat/emision/seal.js";
 import { buildCadenaOriginal } from "../../../src/sat/emision/cadena-origen.js";
 
-// Fixture FIEL de test (PKCS#8 PEM sin password) — sirve para ejercitar el
+// Fixture FIEL de test (PKCS#8 PEM cifrado, password `test-password`) — sirve para ejercitar el
 // crypto core de firma; no es un CSD real.
 const CER = readFileSync(
   path.resolve(process.cwd(), "test/fixtures/fiel.cer"),
@@ -18,7 +18,7 @@ const KEY = readFileSync(
   path.resolve(process.cwd(), "test/fixtures/fiel.key"),
   "utf8",
 );
-const credential = Credential.create(CER, KEY, "");
+const credential = Credential.create(CER, KEY, "test-password");
 
 // CFDI 4.0 mínimo con Sello="" (el placeholder que T4 emite y T5 reemplaza).
 const XML = `<?xml version="1.0" encoding="UTF-8"?>

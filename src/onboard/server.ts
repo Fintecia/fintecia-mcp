@@ -350,6 +350,24 @@ export function startOnboardServer(
           return;
         }
 
+        // GET /efirmas va ANTES del static serve (SPA fallback): si no, el fallback
+        // de la webapp devuelve index.html y tapa este endpoint (mismo-origin).
+        if (req.method === "GET" && req.url === "/efirmas") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          const rfcs = await store.list();
+          const efirmas = await Promise.all(
+            rfcs.map(async (rfc) => ({
+              rfc,
+              hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
+            })),
+          );
+          send(200, { efirmas });
+          return;
+        }
+
         // Sirve el build web de Expo (gateway dual) si está configurado. Same-origin
         // con los endpoints de abajo → la webapp hace fetch relativo (/auth, /fiel).
         // `FINTECIA_WEBAPP_DIST` pisa la seed empaquetada (override para desarrollo).
@@ -437,19 +455,28 @@ export function startOnboardServer(
           return;
         }
 
-        if (req.method === "GET" && req.url === "/efirmas") {
+        if (req.method === "DELETE" && req.url === "/fiel") {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
             return;
           }
-          const rfcs = await store.list();
-          const efirmas = await Promise.all(
-            rfcs.map(async (rfc) => ({
-              rfc,
-              hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
-            })),
-          );
-          send(200, { efirmas });
+          try {
+            const { rfc, tipo } = JSON.parse(await readBody(req)) as {
+              rfc: string;
+              tipo?: unknown;
+            };
+            if (tipo !== undefined && tipo !== "fiel" && tipo !== "csd") {
+              send(400, { ok: false, error: 'invalid tipo (use "fiel" or "csd")' });
+              return;
+            }
+            const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
+            const rfcUpper = rfc.trim().toUpperCase();
+            await store.remove(rfcUpper, credTipo);
+            await keychain.delete(fielKeychainKey(rfcUpper, credTipo));
+            send(200, { ok: true });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
+          }
           return;
         }
 
