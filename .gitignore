@@ -9,3 +9,4 @@ coverage/
 odd/
 webapp-dist/
 dist-ota/
+.firebase/
