@@ -1,0 +1,55 @@
+name: Deploy webapp OTA
+
+# La webapp se actualiza over-the-air de forma INDEPENDIENTE del binario del
+# MCP. Este workflow publica el manifest + tarball de la webapp al site
+# `fintecia-webapp` cuando cambia la versión de la webapp (bump de
+# `webapp/package.json`). El MCP solo embebe el seed y "pullea" versiones OTA
+# con su cliente (TTL 1/día, verificación sha256, fallback a seed).
+#
+# Para publicar una versión nueva de la webapp: bump `webapp/package.json`
+# (version) y merge a main. También se puede disparar manual (workflow_dispatch).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "webapp/package.json" # bump de versión = señal de publicar
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy webapp OTA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      # Builda la webapp (expo export) y genera manifest + tarball (dist-ota/).
+      - name: Build webapp
+        run: npm run build:webapp
+
+      - name: Build OTA assets
+        run: npm run build:ota
+
+      # Publica dist-ota/ al site `fintecia-webapp` con la SA least-privilege.
+      - name: Deploy OTA
+        run: |
+          echo "$FINTECIA_OTA_SA_KEY" > "$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools deploy --only hosting --project "$FINTECIA_OTA_PROJECT" --non-interactive
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          FINTECIA_OTA_SA_KEY: ${{ secrets.FINTECIA_OTA_SA_KEY }}
+          FINTECIA_OTA_PROJECT: ${{ secrets.FINTECIA_OTA_PROJECT }}
