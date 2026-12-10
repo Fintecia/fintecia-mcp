@@ -4,7 +4,7 @@ const { getDefaultConfig } = require("expo/metro-config");
 const { withNativewind } = require("nativewind/metro");
 
 /** @type {import('expo/metro-config').MetroConfig} */
-const config = withNativewind(getDefaultConfig(__dirname), { input: "./src/global.css" });
+const config = withNativewind(getDefaultConfig(__dirname));
 
 // Web: Metro resuelve `@firebase/auth` al build `react-native` (dist/rn), que NO
 // trae `signInWithPopup` (popup/redirect) → `auth/argument-error`. Forzamos el
