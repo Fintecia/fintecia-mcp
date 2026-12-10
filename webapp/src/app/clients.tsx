@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, Text, Pressable, TextInput, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import SearchableSelect from '@/components/SearchableSelect';
+import { useCatalogos } from '@/lib/catalogos';
 
 interface Client {
   id: string;
@@ -33,6 +35,7 @@ const EMPTY_FORM = {
 export default function ClientsScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
   const router = useRouter();
+  const { catalogos } = useCatalogos();
   const [clients, setClients] = useState<Client[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -160,8 +163,18 @@ export default function ClientsScreen() {
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
-            {field('regimenFiscalReceptor', 'Régimen fiscal (ej. 612)')}
-            {field('usoCfdi', 'Uso CFDI (ej. G03)')}
+            <SearchableSelect
+              options={catalogos?.regimenFiscal ?? []}
+              value={form.regimenFiscalReceptor}
+              onChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
+              placeholder="Régimen fiscal del receptor"
+            />
+            <SearchableSelect
+              options={catalogos?.usoCfdi ?? []}
+              value={form.usoCfdi}
+              onChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
+              placeholder="Uso CFDI"
+            />
             {field('emails', 'Emails (separados por coma)')}
             <Pressable
               onPress={create}

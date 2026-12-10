@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, Text, View, Pressable, TextInput, ActivityIndicator } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ScrollView, Text, View, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import SearchableSelect from '@/components/SearchableSelect';
 
 interface EfirmaItem {
   rfc: string;
@@ -64,9 +65,6 @@ export default function DashboardScreen() {
 
   const [activeRfc, setActiveRfc] = useState<string>(readStoredRfc() ?? rfc ?? '');
   const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
-  const [efirmasLoading, setEfirmasLoading] = useState(true);
-  const [selectorOpen, setSelectorOpen] = useState(false);
-  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -84,8 +82,6 @@ export default function DashboardScreen() {
         });
       } catch {
         // selector vacío: se muestra solo el RFC activo
-      } finally {
-        if (!cancelled) setEfirmasLoading(false);
       }
     })();
     return () => {
@@ -97,17 +93,7 @@ export default function DashboardScreen() {
     if (activeRfc) writeStoredRfc(activeRfc);
   }, [activeRfc]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toUpperCase();
-    if (!q) return efirmas;
-    return efirmas.filter((e) => e.rfc.includes(q));
-  }, [efirmas, query]);
-
-  const selectRfc = (next: string) => {
-    setActiveRfc(next);
-    setSelectorOpen(false);
-    setQuery('');
-  };
+  const rfcOptions = efirmas.map((e) => ({ clave: e.rfc, descripcion: e.hasPassword ? '' : '⚠ falta contraseña' }));
 
   return (
     <ScrollView className="flex-1 bg-[#F6F8FC]">
@@ -118,47 +104,14 @@ export default function DashboardScreen() {
         <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">Fintecia</Text>
 
         {/* Selector de taxpayer (e-firmas locales) */}
-        <Pressable
-          onPress={() => setSelectorOpen((s) => !s)}
-          className="mt-3 flex-row items-center justify-between rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5"
-        >
-          <Text className="text-sm font-semibold text-[#1F2937]">
-            RFC: {activeRfc || '—'}
-          </Text>
-          <Text className="text-sm text-[#6B7280]">{selectorOpen ? '▲' : '▼'}</Text>
-        </Pressable>
-
-        {selectorOpen ? (
-          <View className="mt-2 gap-2 rounded-lg border border-[#E5E7EB] bg-white p-3">
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Buscar por RFC"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#1F2937]"
-            />
-            {efirmasLoading ? (
-              <ActivityIndicator size="small" color="#0B57D0" />
-            ) : filtered.length === 0 ? (
-              <Text className="text-sm text-[#6B7280]">Sin e-firmas que coincidan.</Text>
-            ) : (
-              filtered.map((e) => (
-                <Pressable
-                  key={e.rfc}
-                  onPress={() => selectRfc(e.rfc)}
-                  className="rounded-lg px-3 py-2 active:bg-[#F3F6FC]"
-                >
-                  <Text
-                    className={`text-sm ${e.rfc === activeRfc ? 'font-bold text-[#0B57D0]' : 'text-[#1F2937]'}`}
-                  >
-                    {e.rfc}
-                  </Text>
-                </Pressable>
-              ))
-            )}
-          </View>
-        ) : null}
+        <View className="mt-3">
+          <SearchableSelect
+            options={rfcOptions}
+            value={activeRfc}
+            onChange={setActiveRfc}
+            placeholder="Selecciona el RFC"
+          />
+        </View>
 
         <View className="mt-6 gap-3">
           {ACCIONES.map((a) => (
