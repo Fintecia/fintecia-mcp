@@ -29,6 +29,55 @@ interface EfirmaItem {
   hasPassword: boolean;
 }
 
+interface PasswordFieldProps {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}
+
+/** Input de contraseña con toggle de visibilidad (ojo). */
+function PasswordField({ value, onChange, placeholder }: PasswordFieldProps) {
+  const [show, setShow] = useState(false);
+  return (
+    <View className="relative justify-center">
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        secureTextEntry={!show}
+        autoCapitalize="none"
+        autoCorrect={false}
+        className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 pr-11 text-sm text-[#1F2937]"
+      />
+      <Pressable
+        onPress={() => setShow((s) => !s)}
+        accessibilityLabel={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+        className="absolute right-0 top-0 h-full items-center justify-center px-3"
+      >
+        {show ? <EyeOffIcon /> : <EyeIcon />}
+      </Pressable>
+    </View>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function EyeOffIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+
 /**
  * Identidad Fiscal — gestión de credenciales (e-firma FIEL + CSD).
  *
@@ -254,14 +303,10 @@ export default function OnboardScreen() {
 
                     {!e.hasPassword && relinkRfc === e.rfc && (
                       <View className="gap-2">
-                        <TextInput
+                        <PasswordField
                           value={relinkPassword}
-                          onChangeText={setRelinkPassword}
+                          onChange={setRelinkPassword}
                           placeholder="Contraseña de la llave"
-                          secureTextEntry
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#1F2937]"
                         />
                         <View className="flex-row gap-2">
                           <Pressable
@@ -383,14 +428,10 @@ export default function OnboardScreen() {
               </Text>
             </Pressable>
 
-            <TextInput
+            <PasswordField
               value={password}
-              onChangeText={setPassword}
+              onChange={setPassword}
               placeholder="Contraseña de la llave"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
             />
 
             <Pressable
