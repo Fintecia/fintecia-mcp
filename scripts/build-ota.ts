@@ -4,7 +4,7 @@
  * de `npm run build:webapp` (que deja el build en `webapp/dist`).
  *
  * La versión de la webapp es propia (webapp/package.json), desacoplada del
- * binario. El manifest se publica en el site `fintecia-ota` (T2) y el cliente
+ * binario. El manifest se publica en el site `fintecia-webapp` (T2) y el cliente
  * del MCP (T3) lo usa para actualizar over-the-air con verificación de
  * integridad (sha256) y fallback a la seed.
  *
@@ -34,10 +34,10 @@ const tarballName = "webapp-dist.tar.gz";
 const tarball = join(outDir, tarballName);
 const manifestFile = join(outDir, "webapp-manifest.json");
 
-// URL pública del tarball (site independiente `fintecia-ota`, creado en T2).
+// URL pública del tarball (site independiente `fintecia-webapp`, creado en T2).
 // Configurable para staging/desarrollo.
 const tarballUrl =
-  process.env.FINTECIA_OTA_URL ?? `https://fintecia-ota.web.app/${tarballName}`;
+  process.env.FINTECIA_OTA_URL ?? `https://fintecia-webapp.web.app/${tarballName}`;
 
 // Falla fast si el build web no existe (no publicar un manifest sin tarball).
 if (!existsSync(join(webappDist, "index.html"))) {

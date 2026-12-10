@@ -27,7 +27,7 @@ Fintecia es un MCP **local**: corre en tu máquina y maneja tu e-firma y tus CFD
 
 ### Actualizaciones over-the-air (OTA) de la webapp
 
-La webapp local puede actualizarse sin reinstalar el binario: el MCP descarga un tarball publicado en el site independiente `fintecia-ota`. Integridad no negociable (la webapp maneja tu e-firma):
+La webapp local puede actualizarse sin reinstalar el binario: el MCP descarga un tarball publicado en el site independiente `fintecia-webapp`. Integridad no negociable (la webapp maneja tu e-firma):
 
 - El manifest se sirve por **HTTPS** y declara el **`sha256`** del tarball.
 - El cliente **verifica el `sha256`** antes de servir la webapp descargada. Si no coincide (o falla la descarga/extracción), se descarta y se sirve la **seed empaquetada** en el binario (fallback seguro).

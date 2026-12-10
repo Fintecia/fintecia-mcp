@@ -1,6 +1,6 @@
 /**
  * Manifest de la webapp OTA (Fase 2): versión + sha256 + url de un solo tarball.
- * El manifest se publica en el site `fintecia-ota` y el cliente del MCP lo usa
+ * El manifest se publica en el site `fintecia-webapp` y el cliente del MCP lo usa
  * para decidir si actualiza (S1, S2).
  */
 
@@ -12,11 +12,11 @@ export interface WebappManifest {
 
 const FETCH_TIMEOUT_MS = 5000;
 
-/** URL por defecto del manifest (site `fintecia-ota`, configurable). */
+/** URL por defecto del manifest (site `fintecia-webapp`, configurable). */
 export function manifestUrl(): string {
   return (
     process.env.FINTECIA_OTA_MANIFEST_URL ??
-    "https://fintecia-ota.web.app/webapp-manifest.json"
+    "https://fintecia-webapp.web.app/webapp-manifest.json"
   );
 }
 

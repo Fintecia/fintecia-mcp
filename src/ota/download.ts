@@ -46,7 +46,7 @@ export async function extractTarball(
   execFileFn: typeof execFile = execFile,
 ): Promise<void> {
   mkdirSync(destDir, { recursive: true });
-  const tmp = join(os.tmpdir(), `fintecia-ota-${Date.now()}-${Math.random().toString(36).slice(2)}.tar.gz`);
+  const tmp = join(os.tmpdir(), `fintecia-webapp-${Date.now()}-${Math.random().toString(36).slice(2)}.tar.gz`);
   writeFileSync(tmp, buf);
   try {
     await new Promise<void>((resolve, reject) => {

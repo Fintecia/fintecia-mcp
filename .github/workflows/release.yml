@@ -68,7 +68,7 @@ jobs:
         run: npm run build:ota
 
       # OTA (Fase 2): publica manifest + tarball al site independiente
-      # `fintecia-ota`. Credencial least-privilege: service account con permiso
+      # `fintecia-webapp`. Credencial least-privilege: service account con permiso
       # SOLO sobre ese site (secret FINTECIA_OTA_SA_KEY). Ver SECURITY.md.
       - name: Deploy webapp OTA
         run: |

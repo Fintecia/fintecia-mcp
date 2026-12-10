@@ -33,7 +33,7 @@ Esta es una **versión temprana**. Lo disponible hoy:
 
 ## Webapp local
 
-El MCP sirve una **webapp local** (en `127.0.0.1`) para gestionar tu e-firma, facturar y seguir tus deducciones. Se actualiza **over-the-air**, sin reinstalar el binario: descarga una versión nueva publicada en el site `fintecia-ota`, con verificación de integridad (`sha256`) y fallback a la versión empaquetada. Se desactiva con `FINTECIA_OTA=off`.
+El MCP sirve una **webapp local** (en `127.0.0.1`) para gestionar tu e-firma, facturar y seguir tus deducciones. Se actualiza **over-the-air**, sin reinstalar el binario: descarga una versión nueva publicada en el site `fintecia-webapp`, con verificación de integridad (`sha256`) y fallback a la versión empaquetada. Se desactiva con `FINTECIA_OTA=off`.
 
 ## Requisitos
 

@@ -1,6 +1,6 @@
 {
   "hosting": {
-    "site": "fintecia-ota",
+    "site": "fintecia-webapp",
     "public": "dist-ota",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"]
   }
