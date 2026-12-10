@@ -1,14 +1,11 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  ScrollView,
-  ActivityIndicator,
-  Linking,
-} from 'react-native';
+import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { Combobox } from '@/components/ui/combobox';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
+import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { esMontoPositivo, mensajeErrorEmision } from '../lib/validar-factura';
 
 interface Client {
@@ -40,6 +37,7 @@ const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
  */
 export default function EmitirScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const { catalogos } = useCatalogos();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -153,47 +151,48 @@ export default function EmitirScreen() {
   };
 
   return (
-    <ScrollView className="flex-1 bg-[#F6F8FC]">
-      <View className="mx-auto w-full max-w-[640px] px-6 py-8">
-        <Text className="text-[22px] font-bold text-[#1F2937]">Facturar</Text>
-        <Text className="mb-6 text-sm text-[#6B7280]">RFC emisor: {rfc}</Text>
+    <ScrollView className="flex-1 bg-background">
+      <View className="mx-auto w-full max-w-3xl px-6 py-8">
+        <Text variant="h3">Facturar</Text>
+        <Text variant="muted" className="mb-6 text-sm">RFC emisor: {rfc}</Text>
 
         {error ? (
-          <Text className="mb-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{error}</Text>
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
+            {error}
+          </Text>
         ) : null}
 
         {result ? (
-          <View className="gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-            <Text className="text-sm font-bold text-[#1B873B]">✓ Factura timbrada</Text>
-            <Text className="text-sm text-[#1F2937]">UUID: {result.uuid}</Text>
-            <Text className="text-sm text-[#1F2937]">Total: $ {result.total.toFixed(2)}</Text>
-            <Pressable
-              onPress={() =>
-                Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)
-              }
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
+          <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <Text className="text-sm font-bold text-foreground">✓ Factura timbrada</Text>
+            <Text className="text-sm text-foreground">UUID: {result.uuid}</Text>
+            <Text className="text-sm text-foreground">Total: $ {result.total.toFixed(2)}</Text>
+            <Button
+              textClassName="text-sm font-semibold"
+              onPress={() => Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)}
             >
-              <Text className="text-sm font-semibold text-white">Ver PDF</Text>
-            </Pressable>
-            <Pressable
+              Ver PDF
+            </Button>
+            <Button
+              variant="outline"
+              textClassName="text-sm font-semibold"
               onPress={() => {
                 setResult(null);
                 setDescripcion('');
                 setValorUnitario('');
               }}
-              className="items-center rounded-[10px] border border-[#E5E7EB] py-3"
             >
-              <Text className="text-sm font-semibold text-[#1F2937]">Nueva factura</Text>
-            </Pressable>
+              Nueva factura
+            </Button>
           </View>
         ) : (
           <View className="gap-4">
             <View>
-              <Text className="mb-2 text-sm font-semibold text-[#1F2937]">Cliente (receptor)</Text>
+              <Text className="mb-2 text-sm font-semibold text-foreground">Cliente (receptor)</Text>
               {loading ? (
                 <ActivityIndicator size="small" color="#0B57D0" />
               ) : clients.length === 0 ? (
-                <Text className="text-sm text-[#6B7280]">
+                <Text variant="muted" className="text-sm">
                   No tienes clientes. Agrégalos antes de facturar.
                 </Text>
               ) : (
@@ -203,62 +202,69 @@ export default function EmitirScreen() {
                       key={c.id}
                       onPress={() => setClientId(c.id)}
                       className={`rounded-xl border px-4 py-3 ${
-                        clientId === c.id ? 'border-[#0B57D0] bg-[#EDF3FC]' : 'border-[#E5E7EB] bg-white'
+                        clientId === c.id
+                          ? 'border-primary bg-accent'
+                          : 'border-border bg-card'
                       }`}
                     >
-                      <Text className="text-sm font-semibold text-[#1F2937]">{c.razonSocial}</Text>
-                      <Text className="text-xs text-[#6B7280]">{c.rfc} · {c.usoCfdi}</Text>
+                      <Text className="text-sm font-semibold text-foreground">{c.razonSocial}</Text>
+                      <Text variant="muted" className="text-xs">
+                        {c.rfc} · {c.usoCfdi}
+                      </Text>
                     </Pressable>
                   ))}
                 </View>
               )}
             </View>
 
-            <View className="gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-              <Text className="text-sm font-bold text-[#1F2937]">Concepto</Text>
-              <TextInput
+            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+              <Text className="text-sm font-bold text-foreground">Concepto</Text>
+              <Input
                 value={descripcion}
                 onChangeText={setDescripcion}
                 placeholder="Descripción (ej. Servicio de desarrollo)"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
               />
               <View className="flex-row gap-3">
-                <TextInput
+                <Input
                   value={cantidad}
                   onChangeText={setCantidad}
                   placeholder="Cantidad"
                   keyboardType="decimal-pad"
-                  className="flex-1 rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
+                  className="flex-1"
                 />
-                <TextInput
+                <Input
                   value={valorUnitario}
                   onChangeText={setValorUnitario}
                   placeholder="Valor unitario (MXN)"
                   keyboardType="decimal-pad"
-                  className="flex-[2] rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
+                  className="flex-[2]"
                 />
               </View>
-              <TextInput
+              <Input
                 value={claveProdServ}
                 onChangeText={setClaveProdServ}
                 placeholder="Clave ProdServ"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
               />
-              <TextInput
-                value={regimen}
-                onChangeText={setRegimen}
-                placeholder="Régimen fiscal emisor (ej. 612)"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-              />
-              <TextInput
+              <View>
+                <Text className="mb-1.5 text-sm font-semibold text-foreground">
+                  Régimen fiscal emisor
+                </Text>
+                <Combobox
+                  options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
+                  value={regimen}
+                  onValueChange={setRegimen}
+                  placeholder="Régimen fiscal emisor"
+                  searchPlaceholder="Buscar régimen..."
+                />
+              </View>
+              <Input
                 value={lugarExpedicion}
                 onChangeText={setLugarExpedicion}
                 placeholder="C.P. lugar expedición"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
               />
 
               <View>
-                <Text className="mb-2 text-sm font-semibold text-[#1F2937]">IVA</Text>
+                <Text className="mb-2 text-sm font-semibold text-foreground">IVA</Text>
                 <View className="flex-row gap-2">
                   {IVA_OPCIONES.map((op) => (
                     <Pressable
@@ -266,13 +272,13 @@ export default function EmitirScreen() {
                       onPress={() => setIvaTipo(op.key)}
                       className={`flex-1 items-center rounded-lg border px-3 py-2.5 ${
                         ivaTipo === op.key
-                          ? 'border-[#0B57D0] bg-[#EDF3FC]'
-                          : 'border-[#E5E7EB] bg-white'
+                          ? 'border-primary bg-accent'
+                          : 'border-border bg-card'
                       }`}
                     >
                       <Text
                         className={`text-sm font-semibold ${
-                          ivaTipo === op.key ? 'text-[#0B57D0]' : 'text-[#1F2937]'
+                          ivaTipo === op.key ? 'text-primary' : 'text-foreground'
                         }`}
                       >
                         {op.label}
@@ -283,36 +289,28 @@ export default function EmitirScreen() {
               </View>
 
               <View className="flex-row justify-between">
-                <Text className="text-sm text-[#6B7280]">Subtotal</Text>
-                <Text className="text-sm font-semibold text-[#1F2937]">$ {base.toFixed(2)}</Text>
+                <Text variant="muted" className="text-sm">Subtotal</Text>
+                <Text className="text-sm font-semibold text-foreground">$ {base.toFixed(2)}</Text>
               </View>
               <View className="flex-row justify-between">
-                <Text className="text-sm text-[#6B7280]">
+                <Text variant="muted" className="text-sm">
                   {isExento ? 'Exento' : `IVA (${ivaTipo}%)`}
                 </Text>
-                <Text className="text-sm font-semibold text-[#1F2937]">
+                <Text className="text-sm font-semibold text-foreground">
                   {isExento ? '—' : `$ ${ivaImporte.toFixed(2)}`}
                 </Text>
               </View>
               <View className="flex-row justify-between">
-                <Text className="text-sm font-bold text-[#1F2937]">Total</Text>
-                <Text className="text-sm font-bold text-[#1F2937]">
+                <Text className="text-sm font-bold text-foreground">Total</Text>
+                <Text className="text-sm font-bold text-foreground">
                   $ {(base + ivaImporte).toFixed(2)}
                 </Text>
               </View>
             </View>
 
-            <Pressable
-              onPress={emitir}
-              disabled={sending}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-            >
-              {sending ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text className="text-[15px] font-semibold text-white">Facturar en un clic</Text>
-              )}
-            </Pressable>
+            <Button onPress={emitir} loading={sending} textClassName="text-[15px] font-semibold">
+              Facturar en un clic
+            </Button>
           </View>
         )}
       </View>

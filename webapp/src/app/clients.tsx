@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, Pressable, TextInput, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Pressable, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import SearchableSelect from '@/components/SearchableSelect';
-import { useCatalogos } from '@/lib/catalogos';
+import { Combobox } from '@/components/ui/combobox';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
+import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 
 interface Client {
   id: string;
@@ -121,102 +124,91 @@ export default function ClientsScreen() {
   };
 
   const field = (key: keyof typeof form, placeholder: string) => (
-    <TextInput
+    <Input
       value={form[key]}
       onChangeText={(t) => setForm((f) => ({ ...f, [key]: t }))}
       placeholder={placeholder}
       autoCapitalize={key === 'razonSocial' ? 'words' : 'characters'}
       autoCorrect={false}
-      className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
     />
   );
 
   return (
-    <ScrollView className="flex-1 bg-[#F6F8FC]">
-      <View className="mx-auto w-full max-w-[640px] px-6 py-8">
+    <ScrollView className="flex-1 bg-background">
+      <View className="mx-auto w-full max-w-3xl px-6 py-8">
         <View className="mb-6 flex-row items-center justify-between">
           <View>
-            <Text className="text-[22px] font-bold text-[#1F2937]">Clientes</Text>
-            <Text className="text-sm text-[#6B7280]">RFC: {rfc}</Text>
+            <Text variant="h3">Clientes</Text>
+            <Text variant="muted" className="text-sm">RFC: {rfc}</Text>
           </View>
           <View className="flex-row gap-2">
-            <Pressable
-              onPress={() => router.push({ pathname: '/emitir', params: { rfc } })}
-              className="rounded-[10px] bg-[#0B57D0] px-4 py-2.5 active:bg-[#0842A0]"
-            >
-              <Text className="text-sm font-semibold text-white">Facturar</Text>
-            </Pressable>
-            <Pressable
+            <Button size="sm" textClassName="font-semibold" onPress={() => router.push({ pathname: '/emitir', params: { rfc } })}>
+              Facturar
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              textClassName="font-semibold"
               onPress={() => setShowForm((s) => !s)}
-              className="rounded-[10px] border border-[#0B57D0] px-4 py-2.5 active:bg-[#EDF3FC]"
             >
-              <Text className="text-sm font-semibold text-[#0B57D0]">
-                {showForm ? 'Cancelar' : 'Agregar'}
-              </Text>
-            </Pressable>
+              {showForm ? 'Cancelar' : 'Agregar'}
+            </Button>
           </View>
         </View>
 
         {showForm ? (
-          <View className="mb-6 gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-            <Text className="text-sm font-bold text-[#1F2937]">Nuevo cliente</Text>
+          <View className="mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+            <Text className="text-sm font-bold text-foreground">Nuevo cliente</Text>
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
-            <SearchableSelect
-              options={catalogos?.regimenFiscal ?? []}
+            <Combobox
+              options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
               value={form.regimenFiscalReceptor}
-              onChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
+              onValueChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
               placeholder="Régimen fiscal del receptor"
+              searchPlaceholder="Buscar régimen..."
             />
-            <SearchableSelect
-              options={catalogos?.usoCfdi ?? []}
+            <Combobox
+              options={toComboboxOptions(catalogos?.usoCfdi ?? [])}
               value={form.usoCfdi}
-              onChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
+              onValueChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
               placeholder="Uso CFDI"
+              searchPlaceholder="Buscar uso CFDI..."
             />
             {field('emails', 'Emails (separados por coma)')}
-            <Pressable
-              onPress={create}
-              disabled={saving}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-            >
-              {saving ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text className="text-[15px] font-semibold text-white">Guardar</Text>
-              )}
-            </Pressable>
+            <Button onPress={create} loading={saving} textClassName="font-semibold">
+              Guardar
+            </Button>
           </View>
         ) : null}
 
         {error ? (
-          <Text className="mb-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{error}</Text>
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
+            {error}
+          </Text>
         ) : null}
 
         {candidates.length > 0 ? (
           <View className="mb-6">
-            <Text className="mb-2 text-sm font-bold text-[#6B7280]">
+            <Text variant="muted" className="mb-2 text-sm font-bold">
               Sugerencias desde tus facturas emitidas
             </Text>
             <View className="gap-2">
               {candidates.map((c) => (
                 <View
                   key={c.rfc}
-                  className="flex-row items-center justify-between rounded-xl border border-[#E5E7EB] bg-white px-4 py-3"
+                  className="flex-row items-center justify-between rounded-xl border border-border bg-card px-4 py-3"
                 >
                   <View className="flex-1">
-                    <Text className="text-sm font-semibold text-[#1F2937]">
+                    <Text className="text-sm font-semibold text-foreground">
                       {c.nombre ?? c.rfc}
                     </Text>
-                    <Text className="text-xs text-[#6B7280]">{c.rfc}</Text>
+                    <Text variant="muted" className="text-xs">{c.rfc}</Text>
                   </View>
-                  <Pressable
-                    onPress={() => addCandidate(c)}
-                    className="rounded-lg border border-[#0B57D0] px-3 py-1.5"
-                  >
-                    <Text className="text-xs font-semibold text-[#0B57D0]">Agregar</Text>
-                  </Pressable>
+                  <Button size="sm" variant="outline" textClassName="text-xs font-semibold" onPress={() => addCandidate(c)}>
+                    Agregar
+                  </Button>
                 </View>
               ))}
             </View>
@@ -226,22 +218,19 @@ export default function ClientsScreen() {
         {loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : clients.length === 0 ? (
-          <Text className="mt-8 text-center text-sm text-[#6B7280]">
+          <Text variant="muted" className="mt-8 text-center text-sm">
             Todavía no tienes clientes. Agrega el primero.
           </Text>
         ) : (
           <View className="gap-3">
             {clients.map((c) => (
-              <View
-                key={c.id}
-                className="rounded-2xl border border-[#E5E7EB] bg-white p-4"
-              >
-                <Text className="text-[15px] font-bold text-[#1F2937]">{c.razonSocial}</Text>
-                <Text className="mt-1 text-sm text-[#6B7280]">
+              <View key={c.id} className="rounded-2xl border border-border bg-card p-4">
+                <Text className="text-[15px] font-bold text-foreground">{c.razonSocial}</Text>
+                <Text variant="muted" className="mt-1 text-sm">
                   {c.rfc} · {c.usoCfdi} · {c.codigoPostal}
                 </Text>
                 {c.emails?.length ? (
-                  <Text className="mt-1 text-xs text-[#6B7280]">{c.emails.join(', ')}</Text>
+                  <Text variant="muted" className="mt-1 text-xs">{c.emails.join(', ')}</Text>
                 ) : null}
               </View>
             ))}
