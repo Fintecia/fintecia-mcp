@@ -7,6 +7,7 @@ import {
 import { inspectFiel } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { bundledWebappDist } from "../webappDist.js";
+import { resolveWebappDist } from "../ota/resolveDist.js";
 import { tryServeStatic } from "./static.js";
 import { isLoopbackOrigin } from "./guard.js";
 import { RateLimiter } from "./ratelimit.js";
@@ -371,7 +372,7 @@ export function startOnboardServer(
         // Sirve el build web de Expo (gateway dual) si está configurado. Same-origin
         // con los endpoints de abajo → la webapp hace fetch relativo (/auth, /fiel).
         // `FINTECIA_WEBAPP_DIST` pisa la seed empaquetada (override para desarrollo).
-        const webappDist = process.env.FINTECIA_WEBAPP_DIST ?? bundledWebappDist();
+        const webappDist = resolveWebappDist(bundledWebappDist());
         if (req.method === "GET" && webappDist) {
           if (await tryServeStatic(webappDist, req.url ?? "/", res)) return;
         }

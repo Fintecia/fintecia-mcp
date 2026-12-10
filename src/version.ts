@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
  * depender del define global.
  */
 declare const FINTECIA_BUILD_VERSION: string | undefined;
+declare const FINTECIA_WEBAPP_VERSION: string | undefined;
 
 export function resolveVersion(explicit?: string): string {
   const buildVersion =
@@ -30,6 +31,28 @@ export function resolveVersion(explicit?: string): string {
       version: string;
     }
   ).version;
+}
+
+/**
+ * Versión de la webapp (seed empaquetada), desacoplada del binario. En el
+ * binario compilado se inyecta en build time (`FINTECIA_WEBAPP_VERSION`); en
+ * dev/npm se lee `webapp/package.json`. Devuelve null si no está disponible.
+ */
+export function resolveWebappVersion(): string | null {
+  const buildVersion =
+    typeof FINTECIA_WEBAPP_VERSION === "string" && FINTECIA_WEBAPP_VERSION !== ""
+      ? FINTECIA_WEBAPP_VERSION
+      : undefined;
+  if (buildVersion) return buildVersion;
+  try {
+    const __dirname = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(
+      readFileSync(join(__dirname, "../webapp/package.json"), "utf8"),
+    ) as { version?: string };
+    return pkg.version ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** True en el binario compilado (versión inyectada en build time). */
