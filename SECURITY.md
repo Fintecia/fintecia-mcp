@@ -25,6 +25,15 @@ Fintecia es un MCP **local**: corre en tu máquina y maneja tu e-firma y tus CFD
 
 - El login es **OAuth local** (loopback en `127.0.0.1`): los tokens viven solo en memoria y no se persisten en disco.
 
+### Actualizaciones over-the-air (OTA) de la webapp
+
+La webapp local puede actualizarse sin reinstalar el binario: el MCP descarga un tarball publicado en el site independiente `fintecia-ota`. Integridad no negociable (la webapp maneja tu e-firma):
+
+- El manifest se sirve por **HTTPS** y declara el **`sha256`** del tarball.
+- El cliente **verifica el `sha256`** antes de servir la webapp descargada. Si no coincide (o falla la descarga/extracción), se descarta y se sirve la **seed empaquetada** en el binario (fallback seguro).
+- El chequeo es **fire-and-forget** (nunca bloquea el arranque) y se repite a lo sumo una vez por día.
+- Se puede desactivar con `FINTECIA_OTA=off`.
+
 ## Reportar una vulnerabilidad
 
 Si encuentras un problema de seguridad, **no abras un issue público**. Escríbenos a **security@evoluciondigital.mx** con los detalles. Te respondemos y coordinamos la divulgación responsable.

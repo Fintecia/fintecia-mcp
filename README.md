@@ -31,6 +31,10 @@ Esta es una **versión temprana**. Lo disponible hoy:
 - ⏳ **Carga del PDF de estado de cuenta bancario** para conciliar contra CFDI
   (la reconciliación hoy solo reporta datos ya importados; no acepta el PDF todavía).
 
+## Webapp local
+
+El MCP sirve una **webapp local** (en `127.0.0.1`) para gestionar tu e-firma, facturar y seguir tus deducciones. Se actualiza **over-the-air**, sin reinstalar el binario: descarga una versión nueva publicada en el site `fintecia-ota`, con verificación de integridad (`sha256`) y fallback a la versión empaquetada. Se desactiva con `FINTECIA_OTA=off`.
+
 ## Requisitos
 
 - **Node.js 20 o superior** — solo si instalás vía npm. El binario standalone no lo necesita.
