@@ -1,0 +1,85 @@
+{
+  "componentsDir": "src/components/ui",
+  "utilPath": "src/lib/utils.ts",
+  "theme": "default",
+  "style": "nativewind",
+  "tsx": true,
+  "sdkGeneration": "v5",
+  "installed": {
+    "badge": {
+      "version": "0.9.0",
+      "hash": "3d0961be",
+      "addedAt": "2026-12-10T18:54:04.883Z"
+    },
+    "spinner": {
+      "version": "0.9.0",
+      "hash": "9c2aa542",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "theme-provider": {
+      "version": "0.9.0",
+      "hash": "42502531",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "empty-state": {
+      "version": "0.9.0",
+      "hash": "2a265a86",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "field": {
+      "version": "0.9.0",
+      "hash": "b0a86874",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "label": {
+      "version": "0.9.0",
+      "hash": "1c32ae21",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "separator": {
+      "version": "0.9.0",
+      "hash": "288090ab",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "grid": {
+      "version": "0.9.0",
+      "hash": "dd09aa46",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "header": {
+      "version": "0.9.0",
+      "hash": "5989c242",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "select": {
+      "version": "0.9.0",
+      "hash": "8a9729b7",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "combobox": {
+      "version": "0.9.0",
+      "hash": "85223e0e",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "input": {
+      "version": "0.9.0",
+      "hash": "58a24cd9",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "text": {
+      "version": "0.9.0",
+      "hash": "e1729b9b",
+      "addedAt": "2026-12-10T18:54:04.884Z"
+    },
+    "button": {
+      "version": "0.9.0",
+      "hash": "73e8c13a",
+      "addedAt": "2026-12-10T18:54:04.885Z"
+    },
+    "card": {
+      "version": "0.9.0",
+      "hash": "01af7b1d",
+      "addedAt": "2026-12-10T18:54:04.885Z"
+    }
+  }
+}
