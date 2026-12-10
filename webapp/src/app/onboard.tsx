@@ -379,7 +379,7 @@ export default function OnboardScreen() {
 
             {efirmas.length > 0 ? (
               <Pressable
-                onPress={() => router.replace('/clients')}
+                onPress={() => router.replace({ pathname: '/dashboard', params: { rfc: efirmas[0].rfc } })}
                 className="items-center rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
               >
                 <Text className="text-[15px] font-semibold text-[#1F2937]">Continuar</Text>
@@ -390,7 +390,7 @@ export default function OnboardScreen() {
           <View className="gap-4">
             <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">Identidad Fiscal</Text>
             <Text className="text-sm leading-relaxed text-[#6B7280]">
-              Cargá tus credenciales fiscales. La e-firma descarga tus CFDI; el CSD firma tus facturas.
+              Carga tus credenciales fiscales. La e-firma descarga tus CFDI; el CSD firma tus facturas.
             </Text>
 
             <View className="flex-row rounded-[10px] border border-[#E5E7EB] p-1">
