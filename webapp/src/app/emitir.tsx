@@ -194,7 +194,7 @@ export default function EmitirScreen() {
                 <ActivityIndicator size="small" color="#0B57D0" />
               ) : clients.length === 0 ? (
                 <Text className="text-sm text-[#6B7280]">
-                  No tenés clientes. Agregalos antes de facturar.
+                  No tienes clientes. Agrégalos antes de facturar.
                 </Text>
               ) : (
                 <View className="gap-2">

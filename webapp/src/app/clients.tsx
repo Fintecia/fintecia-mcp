@@ -79,7 +79,7 @@ export default function ClientsScreen() {
 
   const create = async () => {
     if (!form.rfc || !form.razonSocial || !form.codigoPostal || !form.regimenFiscalReceptor || !form.usoCfdi) {
-      setError('Completá rfc, razón social, C.P., régimen y uso CFDI.');
+      setError('Completa rfc, razón social, C.P., régimen y uso CFDI.');
       return;
     }
     setSaving(true);
@@ -214,7 +214,7 @@ export default function ClientsScreen() {
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : clients.length === 0 ? (
           <Text className="mt-8 text-center text-sm text-[#6B7280]">
-            Todavía no tenés clientes. Agregá el primero.
+            Todavía no tienes clientes. Agrega el primero.
           </Text>
         ) : (
           <View className="gap-3">

@@ -67,7 +67,7 @@ export default function RemindersScreen() {
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : reminders.length === 0 ? (
           <Text className="mt-8 text-center text-sm text-[#6B7280]">
-            No tenés recordatorios pendientes.
+            No tienes recordatorios pendientes.
           </Text>
         ) : (
           <View className="gap-3">

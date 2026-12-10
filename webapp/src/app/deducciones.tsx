@@ -5,7 +5,7 @@ import { useLocalSearchParams } from 'expo-router';
 /**
  * Deducciones anuales (FEP #204, S7 premium) — resumen del cálculo anual sobre
  * data real: tope Art. 151, saldo a favor ("te ahorrarías") y optimización
- * ("te estás dejando"). Lee del backend `POST /api/deducciones-anual`
+ * ("estás dejando de deducir"). Lee del backend `POST /api/deducciones-anual`
  * (same-origin, el MCP reenvía al backend con el ID token).
  */
 interface Resumen {
@@ -116,7 +116,7 @@ export default function DeduccionesScreen() {
                 <Text className="text-[#1B873B]">{money(resumen.saldoAFavor)}</Text>
               </Text>
               <Text className="text-sm text-[#1F2937]">
-                Te estás dejando:{' '}
+                Estás dejando de deducir:{' '}
                 <Text className="text-[#B3261E]">{money(resumen.optimizacionPotencial)}</Text>
               </Text>
               <Text className="text-sm text-[#1F2937]">

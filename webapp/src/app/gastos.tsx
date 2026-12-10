@@ -77,7 +77,7 @@ export default function GastosScreen() {
       !Number.isFinite(monto) ||
       monto <= 0
     ) {
-      setError('Completá el concepto y un monto mayor a cero.');
+      setError('Completa el concepto y un monto mayor a cero.');
       return;
     }
     setSaving(true);
@@ -212,7 +212,7 @@ export default function GastosScreen() {
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : gastos.length === 0 ? (
           <Text className="mt-8 text-center text-sm text-[#6B7280]">
-            No tenés gastos todavía.
+            No tienes gastos todavía.
           </Text>
         ) : (
           <View className="gap-6">

@@ -22,7 +22,7 @@ describe('mensajeErrorEmision', () => {
         cantidad: '-2',
         valorUnitario: '-50',
       }),
-    ).toBe('Elegí un cliente antes de facturar.');
+    ).toBe('Elige un cliente antes de facturar.');
   });
 
   it('exige una descripción no vacía (recorta whitespace)', () => {
@@ -33,7 +33,7 @@ describe('mensajeErrorEmision', () => {
         cantidad: '1',
         valorUnitario: '100',
       }),
-    ).toBe('Completá la descripción del concepto.');
+    ).toBe('Completa la descripción del concepto.');
   });
 
   it('rechaza una cantidad negativa', () => {
