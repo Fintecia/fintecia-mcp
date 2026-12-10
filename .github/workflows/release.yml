@@ -63,6 +63,22 @@ jobs:
       - name: Build webapp
         run: npm run build:webapp
 
+      # OTA (Fase 2): genera manifest + tarball de la webapp (dist-ota/).
+      - name: Build OTA assets
+        run: npm run build:ota
+
+      # OTA (Fase 2): publica manifest + tarball al site independiente
+      # `fintecia-ota`. Credencial least-privilege: service account con permiso
+      # SOLO sobre ese site (secret FINTECIA_OTA_SA_KEY). Ver SECURITY.md.
+      - name: Deploy webapp OTA
+        run: |
+          echo "$FINTECIA_OTA_SA_KEY" > "$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools deploy --only hosting --project "$FINTECIA_OTA_PROJECT" --non-interactive
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          FINTECIA_OTA_SA_KEY: ${{ secrets.FINTECIA_OTA_SA_KEY }}
+          FINTECIA_OTA_PROJECT: ${{ secrets.FINTECIA_OTA_PROJECT }}
+
       # Binarios standalone (issue #50): Linux + Windows x64, sin Node ni Bun
       # en la máquina del usuario. La versión se inyecta en build time.
       # FINTECIA_REQUIRE_SEED=1 fuerza que la webapp esté embebida (fail-fast

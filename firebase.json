@@ -1,0 +1,7 @@
+{
+  "hosting": {
+    "site": "fintecia-ota",
+    "public": "dist-ota",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"]
+  }
+}
