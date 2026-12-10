@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
 
 interface Gasto {
   id: string;
@@ -37,6 +34,7 @@ const money = (n: number) => `$ ${n.toFixed(2)}`;
  */
 export default function GastosScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const router = useRouter();
   const [gastos, setGastos] = useState<Gasto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -132,99 +130,92 @@ export default function GastosScreen() {
     actionLabel: string,
     action: 'markRecibida' | 'desmarcar',
   ) => (
-    <View key={g.id} className="rounded-2xl border border-[#E5E7EB] bg-white p-4">
+    <View key={g.id} className="rounded-2xl border border-border bg-card p-4">
       <View className="flex-row items-start justify-between">
         <View className="flex-1 pr-3">
-          <Text className="text-[15px] font-bold text-[#1F2937]">{g.concepto}</Text>
+          <Text className="text-[15px] font-bold text-foreground">{g.concepto}</Text>
           {g.proveedorNombre ? (
-            <Text className="mt-0.5 text-sm text-[#6B7280]">{g.proveedorNombre}</Text>
+            <Text variant="muted" className="mt-0.5 text-sm">{g.proveedorNombre}</Text>
           ) : null}
           {g.fecha ? (
-            <Text className="mt-0.5 text-xs text-[#6B7280]">{g.fecha}</Text>
+            <Text variant="muted" className="mt-0.5 text-xs">{g.fecha}</Text>
           ) : null}
         </View>
-        <Text className="text-[15px] font-bold text-[#1F2937]">{money(g.monto)}</Text>
+        <Text className="text-[15px] font-bold text-foreground">{money(g.monto)}</Text>
       </View>
-      <Pressable
+      <Button
+        variant="outline"
+        size="sm"
+        loading={mutatingId === g.id}
+        textClassName="text-sm font-semibold"
+        className="mt-3"
         onPress={() => marcar(action, g.id)}
-        disabled={mutatingId === g.id}
-        className="mt-3 items-center rounded-[10px] border border-[#0B57D0] py-2 active:bg-[#EDF3FC]"
       >
-        {mutatingId === g.id ? (
-          <ActivityIndicator size="small" color="#0B57D0" />
-        ) : (
-          <Text className="text-sm font-semibold text-[#0B57D0]">{actionLabel}</Text>
-        )}
-      </Pressable>
+        {actionLabel}
+      </Button>
     </View>
   );
 
   return (
-    <ScrollView className="flex-1 bg-[#F6F8FC]">
-      <View className="mx-auto w-full max-w-[640px] px-6 py-8">
-        <Text className="text-[22px] font-bold text-[#1F2937]">Pedir factura</Text>
-        <Text className="mb-6 text-sm text-[#6B7280]">RFC: {rfc}</Text>
+    <ScrollView className="flex-1 bg-background">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton onPress={() => router.back()} />
+        </HeaderLeft>
+        <HeaderTitle>Pedir factura</HeaderTitle>
+      </Header>
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
+        <Text variant="muted" className="mb-6 text-sm">RFC: {rfc}</Text>
 
         {error ? (
-          <Text className="mb-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
             {error}
           </Text>
         ) : null}
 
-        <View className="mb-6 gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-          <Text className="text-sm font-bold text-[#1F2937]">Registrar gasto</Text>
-          <TextInput
+        <View className="mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <Text className="text-sm font-bold text-foreground">Registrar gasto</Text>
+          <Input
             value={form.concepto}
             onChangeText={(t) => setForm((f) => ({ ...f, concepto: t }))}
             placeholder="Concepto (ej. Papelería)"
             autoCorrect={false}
-            className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
           />
-          <TextInput
+          <Input
             value={form.monto}
             onChangeText={(t) => setForm((f) => ({ ...f, monto: t }))}
             placeholder="Monto (MXN)"
             keyboardType="decimal-pad"
-            className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
           />
-          <TextInput
+          <Input
             value={form.proveedorNombre}
             onChangeText={(t) => setForm((f) => ({ ...f, proveedorNombre: t }))}
             placeholder="Proveedor (opcional)"
             autoCapitalize="words"
             autoCorrect={false}
-            className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
           />
-          <Pressable
-            onPress={create}
-            disabled={saving}
-            className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <Text className="text-[15px] font-semibold text-white">Registrar</Text>
-            )}
-          </Pressable>
+          <Button onPress={create} loading={saving} textClassName="text-[15px] font-semibold">
+            Registrar
+          </Button>
         </View>
 
         {loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : gastos.length === 0 ? (
-          <Text className="mt-8 text-center text-sm text-[#6B7280]">
+          <Text variant="muted" className="mt-8 text-center text-sm">
             No tienes gastos todavía.
           </Text>
         ) : (
           <View className="gap-6">
             {pendientes.length > 0 ? (
               <View className="gap-3">
-                <Text className="text-sm font-bold text-[#6B7280]">Pendientes de factura</Text>
+                <Text variant="muted" className="text-sm font-bold">Pendientes de factura</Text>
                 {pendientes.map((g) => renderGasto(g, 'Marcar recibida', 'markRecibida'))}
               </View>
             ) : null}
             {recibidas.length > 0 ? (
               <View className="gap-3">
-                <Text className="text-sm font-bold text-[#1B873B]">Factura recibida</Text>
+                <Text className="text-sm font-bold text-foreground">Factura recibida</Text>
                 {recibidas.map((g) => renderGasto(g, 'Deshacer', 'desmarcar'))}
               </View>
             ) : null}

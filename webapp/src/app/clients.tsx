@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Pressable, ScrollView, ActivityIndicator } from 'react-native';
+import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 
 interface Client {
@@ -135,12 +136,15 @@ export default function ClientsScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background">
-      <View className="mx-auto w-full max-w-3xl px-6 py-8">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton onPress={() => router.back()} />
+        </HeaderLeft>
+        <HeaderTitle>Clientes</HeaderTitle>
+      </Header>
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
         <View className="mb-6 flex-row items-center justify-between">
-          <View>
-            <Text variant="h3">Clientes</Text>
-            <Text variant="muted" className="text-sm">RFC: {rfc}</Text>
-          </View>
+          <Text variant="muted" className="text-sm">RFC: {rfc}</Text>
           <View className="flex-row gap-2">
             <Button size="sm" textClassName="font-semibold" onPress={() => router.push({ pathname: '/emitir', params: { rfc } })}>
               Facturar

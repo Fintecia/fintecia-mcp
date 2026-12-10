@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Button } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
 import { signInWithGoogle } from '@/lib/firebase';
 
 /**
@@ -44,41 +46,34 @@ export default function LoginScreen() {
   };
 
   return (
-    <View className="flex-1 items-center justify-center bg-[#F6F8FC] px-6">
-      <View className="w-full max-w-[440px] rounded-2xl border border-[#E5E7EB] bg-white p-8 shadow-lg">
-        <View className="mb-4 h-10 w-10 items-center justify-center rounded-[10px] bg-[#0B57D0]">
-          <Text className="text-lg font-extrabold text-white">F</Text>
+    <View className="flex-1 items-center justify-center bg-background px-6">
+      <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
+        <View className="mb-4 h-10 w-10 items-center justify-center rounded-xl bg-primary">
+          <Text className="text-lg font-bold text-primary-foreground">F</Text>
         </View>
 
-        <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">
-          Conecta tu cuenta
-        </Text>
-        <Text className="mt-1.5 mb-7 text-sm leading-relaxed text-[#6B7280]">
+        <Text variant="h3">Conecta tu cuenta</Text>
+        <Text variant="muted" className="mb-7 mt-1.5 leading-relaxed">
           Inicia sesión con Google para continuar. Tus llaves nunca salen de esta máquina.
         </Text>
 
-        <Pressable
+        <Button
+          variant="outline"
           onPress={handleSignIn}
-          disabled={loading}
-          className="flex-row items-center justify-center gap-2.5 rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
+          loading={loading}
+          icon={<GoogleIcon />}
+          textClassName="text-[15px] font-semibold"
         >
-          {loading ? (
-            <ActivityIndicator size="small" color="#0B57D0" />
-          ) : (
-            <GoogleIcon />
-          )}
-          <Text className="text-[15px] font-semibold text-[#1F2937]">
-            Iniciar sesión con Google
-          </Text>
-        </Pressable>
+          Iniciar sesión con Google
+        </Button>
 
         {error ? (
-          <Text className="mt-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">
+          <Text variant="small" className="mt-4 rounded-lg bg-destructive/10 p-3 text-destructive">
             No se pudo iniciar sesión: {error}
           </Text>
         ) : null}
 
-        <Text className="mt-4 text-xs leading-relaxed text-[#6B7280]">
+        <Text variant="muted" className="mt-4 text-xs leading-relaxed">
           La contraseña de tu e-firma se guarda solo en el keyring del sistema. Nunca se sube
           ni sale de esta máquina.
         </Text>

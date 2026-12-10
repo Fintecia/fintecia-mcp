@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { Text } from '@/components/ui/text';
 
 interface Reminder {
   id: string;
@@ -23,6 +25,7 @@ const LABEL: Record<Reminder['type'], string> = {
  */
 export default function RemindersScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const router = useRouter();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,13 +55,18 @@ export default function RemindersScreen() {
   }, [load]);
 
   return (
-    <ScrollView className="flex-1 bg-[#F6F8FC]">
-      <View className="mx-auto w-full max-w-[640px] px-6 py-8">
-        <Text className="text-[22px] font-bold text-[#1F2937]">Recordatorios</Text>
-        <Text className="mb-6 text-sm text-[#6B7280]">RFC: {rfc}</Text>
+    <ScrollView className="flex-1 bg-background">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton onPress={() => router.back()} />
+        </HeaderLeft>
+        <HeaderTitle>Recordatorios</HeaderTitle>
+      </Header>
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
+        <Text variant="muted" className="mb-6 text-sm">RFC: {rfc}</Text>
 
         {error ? (
-          <Text className="mb-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
             {error}
           </Text>
         ) : null}
@@ -66,23 +74,16 @@ export default function RemindersScreen() {
         {loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : reminders.length === 0 ? (
-          <Text className="mt-8 text-center text-sm text-[#6B7280]">
+          <Text variant="muted" className="mt-8 text-center text-sm">
             No tienes recordatorios pendientes.
           </Text>
         ) : (
           <View className="gap-3">
             {reminders.map((r) => (
-              <View
-                key={r.id}
-                className="rounded-2xl border border-[#E5E7EB] bg-white p-4"
-              >
-                <Text className="text-[15px] font-bold text-[#1F2937]">
-                  {LABEL[r.type]}
-                </Text>
-                <Text className="mt-1 text-sm text-[#6B7280]">
-                  Corte: {r.corte}
-                </Text>
-                <Text className="mt-1 text-sm text-[#B45309]">
+              <View key={r.id} className="rounded-2xl border border-border bg-card p-4">
+                <Text className="text-[15px] font-bold text-foreground">{LABEL[r.type]}</Text>
+                <Text variant="muted" className="mt-1 text-sm">Corte: {r.corte}</Text>
+                <Text variant="muted" className="mt-1 text-sm">
                   {r.gastosPendientes} gasto(s) pendiente(s) de factura
                 </Text>
               </View>

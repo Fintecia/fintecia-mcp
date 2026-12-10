@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { esMontoPositivo, mensajeErrorEmision } from '../lib/validar-factura';
 
@@ -37,6 +38,7 @@ const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
  */
 export default function EmitirScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const router = useRouter();
   const { catalogos } = useCatalogos();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
@@ -152,8 +154,13 @@ export default function EmitirScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background">
-      <View className="mx-auto w-full max-w-3xl px-6 py-8">
-        <Text variant="h3">Facturar</Text>
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton onPress={() => router.back()} />
+        </HeaderLeft>
+        <HeaderTitle>Facturar</HeaderTitle>
+      </Header>
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
         <Text variant="muted" className="mb-6 text-sm">RFC emisor: {rfc}</Text>
 
         {error ? (
