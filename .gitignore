@@ -8,3 +8,5 @@ coverage/
 .DS_Store
 odd/
 webapp-dist/
+dist-ota/
+.firebase/

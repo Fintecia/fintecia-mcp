@@ -27,6 +27,9 @@ jobs:
         env:
           GITHUB_REF: ${{ github.ref }}
 
+      - name: Validate webapp version (consistencia OTA)
+        run: node scripts/check-webapp-version.mjs
+
   # Secrets scanner — fails on real secrets, no false-positive config needed for
   # a clean repo. GITLEAKS_LICENSE is optional (only required for org-owned repos).
   gitleaks:

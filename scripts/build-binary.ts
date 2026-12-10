@@ -16,6 +16,10 @@ const root = join(here, "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   version: string;
 };
+// Versión de la webapp (seed), inyectada para que el cliente OTA la compare.
+const webappPkg = JSON.parse(
+  readFileSync(join(root, "webapp", "package.json"), "utf8"),
+) as { version: string };
 
 // Seed empaquetada (Fase 1 del asset OTA): si el build web de la webapp existe
 // en `webapp/dist/`, se embebe en el binario. Si no, el binario sirve el login
@@ -48,6 +52,7 @@ for (const { target, outfile } of targets) {
     },
     define: {
       FINTECIA_BUILD_VERSION: JSON.stringify(pkg.version),
+      FINTECIA_WEBAPP_VERSION: JSON.stringify(webappPkg.version),
     },
   });
   if (!result.success) {
