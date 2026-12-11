@@ -3,7 +3,7 @@ import { View, TextInput, Pressable, Text, ScrollView, ActivityIndicator } from 
 import { cn } from '@/lib/utils';
 
 interface ConceptoSearchProps {
-  /** Clave ProdServ seleccionada (para mostrar en el placeholder). */
+  /** Clave ProdServ seleccionada. */
   value: string;
   /** Descripción de la clave seleccionada (para mostrar clave · descripción). */
   valueLabel?: string;
@@ -19,8 +19,8 @@ interface Resultado {
 /**
  * Typeahead remoto para `c_ClaveProdServ`. Consulta el backend (`/api/catalogos/search`)
  * conforme el usuario tipea (debounced), muestra los matches inline y soporta
- * teclado (↑/↓/Enter/Esc). El catálogo completo vive en Firestore (~50k claves),
- * por eso no se carga en un combobox local.
+ * teclado (↑/↓ + Enter + Esc). El catálogo completo vive en Firestore (~50k
+ * claves), por eso no se carga en un combobox local.
  */
 export function ConceptoSearch({ value, valueLabel, onSelect, placeholder }: ConceptoSearchProps) {
   const [query, setQuery] = useState('');
@@ -36,11 +36,20 @@ export function ConceptoSearch({ value, valueLabel, onSelect, placeholder }: Con
     };
   }, []);
 
+  const selectedLabel = value ? (valueLabel ? `${value} · ${valueLabel}` : value) : '';
+
   const select = (r: Resultado) => {
     onSelect(r.clave, r.descripcion);
     setQuery('');
     setOpen(false);
     setResults([]);
+  };
+
+  const onFocus = () => {
+    // Al enfocar, pasamos a modo búsqueda (input vacío + dropdown abierto).
+    setOpen(true);
+    setQuery('');
+    setHighlighted(0);
   };
 
   const onQueryChange = (q: string) => {
@@ -71,6 +80,11 @@ export function ConceptoSearch({ value, valueLabel, onSelect, placeholder }: Con
     }, 250);
   };
 
+  const selectHighlighted = () => {
+    const r = results[highlighted];
+    if (r) select(r);
+  };
+
   const handleKeyDown = (e: {
     nativeEvent?: { key?: string };
     key?: string;
@@ -84,24 +98,30 @@ export function ConceptoSearch({ value, valueLabel, onSelect, placeholder }: Con
       e.preventDefault?.();
       setHighlighted((i) => Math.max(i - 1, 0));
     } else if (key === 'Enter') {
-      const r = results[highlighted];
-      if (r) select(r);
+      e.preventDefault?.();
+      selectHighlighted();
     } else if (key === 'Escape') {
       setOpen(false);
+      setQuery('');
     }
   };
+
+  // Cerrado → muestra la selección (texto normal); abierto → muestra el query.
+  const inputValue = open ? query : selectedLabel;
 
   return (
     <View>
       <TextInput
         className="min-h-10 rounded-md border border-input bg-background px-3 text-foreground text-base"
-        value={query}
+        value={inputValue}
+        onFocus={onFocus}
         onChangeText={onQueryChange}
-        placeholder={value ? (valueLabel ? `${value} · ${valueLabel}` : value) : (placeholder ?? 'Buscar clave ProdServ...')}
+        placeholder={placeholder ?? 'Buscar clave ProdServ...'}
         placeholderTextColor="#9ca3af"
         autoCorrect={false}
         autoCapitalize="none"
         accessibilityLabel="Buscar clave ProdServ"
+        onSubmitEditing={selectHighlighted}
         onKeyDown={handleKeyDown}
       />
       {open ? (
