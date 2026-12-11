@@ -438,6 +438,17 @@ export function startOnboardServer(
             // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
             onFielLoaded();
+            // Vincular el taxpayer en el backend (best-effort) para que las
+            // features (gastos, deducciones, recordatorios) encuentren el
+            // registro. Un fallo acá no bloquea el alta de la e-firma.
+            void fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: JSON.stringify({ rfc: info.rfc, razonSocial: info.razonSocial ?? undefined }),
+            }).catch(() => {});
             // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is
             // unavailable (instead of a silent "success" that breaks signing).
