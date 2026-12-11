@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   createServer,
   type Server,
@@ -309,6 +311,18 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return body;
 }
 
+/** Lee el puerto fijo de la webapp desde `config.json` (fallback 0 = aleatorio). */
+function readWebappPort(): number {
+  try {
+    const raw = readFileSync(join(process.cwd(), "config.json"), "utf8");
+    const cfg = JSON.parse(raw) as { webappPort?: unknown };
+    const p = Number(cfg.webappPort);
+    return Number.isInteger(p) && p > 0 && p < 65536 ? p : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function startOnboardServer(
   store: FielStore,
   session: SessionStore = new SessionStore(),
@@ -438,6 +452,17 @@ export function startOnboardServer(
             // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
             onFielLoaded();
+            // Vincular el taxpayer en el backend (best-effort) para que las
+            // features (gastos, deducciones, recordatorios) encuentren el
+            // registro. Un fallo acá no bloquea el alta de la e-firma.
+            void fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: JSON.stringify({ rfc: info.rfc, razonSocial: info.razonSocial ?? undefined }),
+            }).catch(() => {});
             // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is
             // unavailable (instead of a silent "success" that breaks signing).
@@ -574,6 +599,22 @@ export function startOnboardServer(
           try {
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/catalogos`, {
               method: "POST",
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        if (req.method === "POST" && req.url === "/api/catalogos/search") {
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/catalogos/search`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: raw,
             });
             const data = await upstream.json();
             send(upstream.status, data);
@@ -839,7 +880,7 @@ export function startOnboardServer(
       },
     );
 
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(readWebappPort(), "127.0.0.1", () => {
       const addr = server.address();
       if (addr && typeof addr === "object") {
         resolve({ server, url: `http://127.0.0.1:${addr.port}` });

@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useState } from "react";
+import type { ComboboxOption } from "@/components/ui/combobox";
 
 export interface CatalogoItem {
   clave: string;
@@ -118,4 +119,12 @@ export function useCatalogos(): CatalogosState {
   }, []);
 
   return state;
+}
+
+/** Convierte `{ clave, descripcion }` (catálogo SAT) a `ComboboxOption`. */
+export function toComboboxOptions(items: CatalogoItem[]): ComboboxOption[] {
+  return items.map((o) => ({
+    value: o.clave,
+    label: o.descripcion ? `${o.clave} · ${o.descripcion}` : o.clave,
+  }));
 }

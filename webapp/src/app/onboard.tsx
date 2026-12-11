@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ActivityIndicator, ScrollView } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
+import { View, Pressable, ActivityIndicator, ScrollView } from 'react-native';
+import { Text } from '@/components/ui/text';
+import { Input } from '@/components/ui/input';import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
 import { isLocalOrigin } from '@/lib/env';
 
@@ -40,14 +41,14 @@ function PasswordField({ value, onChange, placeholder }: PasswordFieldProps) {
   const [show, setShow] = useState(false);
   return (
     <View className="relative justify-center">
-      <TextInput
+      <Input
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
         secureTextEntry={!show}
         autoCapitalize="none"
         autoCorrect={false}
-        className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 pr-11 text-sm text-[#1F2937]"
+        className="w-full rounded-lg border border-border bg-card px-3 py-2.5 pr-11 text-sm text-foreground"
       />
       <Pressable
         onPress={() => setShow((s) => !s)}
@@ -266,16 +267,16 @@ export default function OnboardScreen() {
   };
 
   return (
-    <View className="flex-1 bg-[#F6F8FC] px-6 py-8">
-      <View className="w-full max-w-[440px] self-center rounded-2xl border border-[#E5E7EB] bg-white p-8 shadow-lg">
-        <View className="mb-4 h-10 w-10 items-center justify-center rounded-[10px] bg-[#0B57D0]">
-          <Text className="text-lg font-extrabold text-white">F</Text>
+    <View className="flex-1 bg-background px-6 py-8">
+      <View className="w-full max-w-[440px] self-center rounded-2xl border border-border bg-card p-8 shadow-lg">
+        <View className="mb-4 h-10 w-10 items-center justify-center rounded-[10px] bg-primary">
+          <Text className="text-lg font-extrabold text-primary-foreground">F</Text>
         </View>
 
         {mode === 'list' ? (
           <View className="gap-4">
-            <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">Tus e-firmas</Text>
-            <Text className="text-sm leading-relaxed text-[#6B7280]">
+            <Text className="text-[22px] font-bold tracking-tight text-foreground">Tus e-firmas</Text>
+            <Text className="text-sm leading-relaxed text-muted-foreground">
               Estas son las credenciales guardadas en esta máquina.
             </Text>
 
@@ -284,10 +285,10 @@ export default function OnboardScreen() {
             ) : (
               <ScrollView className="gap-2" style={{ maxHeight: 320 }}>
                 {efirmas.map((e) => (
-                  <View key={e.rfc} className="gap-2 rounded-lg border border-[#E5E7EB] p-3">
+                  <View key={e.rfc} className="gap-2 rounded-lg border border-border p-3">
                     <View className="flex-row items-center justify-between">
-                      <Text className="text-[15px] font-semibold text-[#1F2937]">{e.rfc}</Text>
-                      <Text className={`text-xs font-medium ${e.hasPassword ? 'text-[#1B873B]' : 'text-[#B3261E]'}`}>
+                      <Text className="text-[15px] font-semibold text-foreground">{e.rfc}</Text>
+                      <Text className={`text-xs font-medium ${e.hasPassword ? 'text-foreground' : 'text-destructive'}`}>
                         {e.hasPassword ? '✓ lista para usar' : '⚠ falta la contraseña'}
                       </Text>
                     </View>
@@ -295,9 +296,9 @@ export default function OnboardScreen() {
                     {!e.hasPassword && relinkRfc !== e.rfc && (
                       <Pressable
                         onPress={() => { setRelinkRfc(e.rfc); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
-                        className="rounded-[8px] border border-[#E5E7EB] bg-white py-2 active:bg-[#F3F6FC]"
+                        className="rounded-[8px] border border-border bg-card py-2 active:bg-accent"
                       >
-                        <Text className="text-center text-[13px] font-semibold text-[#1F2937]">Re-ingresar contraseña</Text>
+                        <Text className="text-center text-[13px] font-semibold text-foreground">Re-ingresar contraseña</Text>
                       </Pressable>
                     )}
 
@@ -312,53 +313,53 @@ export default function OnboardScreen() {
                           <Pressable
                             onPress={() => void submitRelink()}
                             disabled={relinking}
-                            className="flex-1 items-center rounded-[8px] bg-[#0B57D0] py-2 active:bg-[#0842A0]"
+                            className="flex-1 items-center rounded-[8px] bg-primary py-2 active:bg-primary"
                           >
                             {relinking
                               ? <ActivityIndicator size="small" color="#fff" />
-                              : <Text className="text-[13px] font-semibold text-white">Guardar</Text>}
+                              : <Text className="text-[13px] font-semibold text-primary-foreground">Guardar</Text>}
                           </Pressable>
                           <Pressable
                             onPress={() => { setRelinkRfc(null); setRelinkPassword(''); }}
-                            className="items-center rounded-[8px] border border-[#E5E7EB] bg-white px-3 py-2 active:bg-[#F3F6FC]"
+                            className="items-center rounded-[8px] border border-border bg-card px-3 py-2 active:bg-accent"
                           >
-                            <Text className="text-[13px] font-semibold text-[#6B7280]">Cancelar</Text>
+                            <Text className="text-[13px] font-semibold text-muted-foreground">Cancelar</Text>
                           </Pressable>
                         </View>
                         {relinkError ? (
-                          <Text className="text-xs text-[#B3261E]">{relinkError}</Text>
+                          <Text className="text-xs text-destructive">{relinkError}</Text>
                         ) : null}
                         {relinkNotice ? (
-                          <Text className="text-xs text-[#1B873B]">{relinkNotice}</Text>
+                          <Text className="text-xs text-foreground">{relinkNotice}</Text>
                         ) : null}
                       </View>
                     )}
 
                     {deleteTarget === e.rfc ? (
                       <View className="flex-row items-center gap-2">
-                        <Text className="flex-1 text-xs text-[#6B7280]">¿Eliminar {e.rfc}?</Text>
+                        <Text className="flex-1 text-xs text-muted-foreground">¿Eliminar {e.rfc}?</Text>
                         <Pressable
                           onPress={() => void removeEfirma(e.rfc)}
                           disabled={deleting}
-                          className="items-center rounded-[8px] bg-[#B3261E] px-3 py-2 active:bg-[#8E1F18]"
+                          className="items-center rounded-[8px] bg-destructive px-3 py-2 active:bg-destructive"
                         >
                           {deleting
                             ? <ActivityIndicator size="small" color="#fff" />
-                            : <Text className="text-[13px] font-semibold text-white">Sí, eliminar</Text>}
+                            : <Text className="text-[13px] font-semibold text-primary-foreground">Sí, eliminar</Text>}
                         </Pressable>
                         <Pressable
                           onPress={() => setDeleteTarget(null)}
-                          className="items-center rounded-[8px] border border-[#E5E7EB] bg-white px-3 py-2 active:bg-[#F3F6FC]"
+                          className="items-center rounded-[8px] border border-border bg-card px-3 py-2 active:bg-accent"
                         >
-                          <Text className="text-[13px] font-semibold text-[#6B7280]">No</Text>
+                          <Text className="text-[13px] font-semibold text-muted-foreground">No</Text>
                         </Pressable>
                       </View>
                     ) : (
                       <Pressable
                         onPress={() => setDeleteTarget(e.rfc)}
-                        className="items-center rounded-[8px] border border-[#E5E7EB] bg-white py-2 active:bg-[#F3F6FC]"
+                        className="items-center rounded-[8px] border border-border bg-card py-2 active:bg-accent"
                       >
-                        <Text className="text-center text-[13px] font-semibold text-[#B3261E]">Eliminar</Text>
+                        <Text className="text-center text-[13px] font-semibold text-destructive">Eliminar</Text>
                       </Pressable>
                     )}
                   </View>
@@ -367,33 +368,33 @@ export default function OnboardScreen() {
             )}
 
             {listError ? (
-              <Text className="rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{listError}</Text>
+              <Text className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{listError}</Text>
             ) : null}
 
             <Pressable
               onPress={() => { resetAddForm(); setMode('add'); }}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
+              className="items-center rounded-[10px] bg-primary py-3 active:bg-primary"
             >
-              <Text className="text-[15px] font-semibold text-white">Agregar otra e-firma</Text>
+              <Text className="text-[15px] font-semibold text-primary-foreground">Agregar otra e-firma</Text>
             </Pressable>
 
             {efirmas.length > 0 ? (
               <Pressable
                 onPress={() => router.replace({ pathname: '/dashboard', params: { rfc: efirmas[0].rfc } })}
-                className="items-center rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
+                className="items-center rounded-[10px] border border-border bg-card py-3 active:bg-accent"
               >
-                <Text className="text-[15px] font-semibold text-[#1F2937]">Continuar</Text>
+                <Text className="text-[15px] font-semibold text-foreground">Continuar</Text>
               </Pressable>
             ) : null}
           </View>
         ) : (
           <View className="gap-4">
-            <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">Identidad Fiscal</Text>
-            <Text className="text-sm leading-relaxed text-[#6B7280]">
+            <Text className="text-[22px] font-bold tracking-tight text-foreground">Identidad Fiscal</Text>
+            <Text className="text-sm leading-relaxed text-muted-foreground">
               Carga tus credenciales fiscales. La e-firma descarga tus CFDI; el CSD firma tus facturas.
             </Text>
 
-            <View className="flex-row rounded-[10px] border border-[#E5E7EB] p-1">
+            <View className="flex-row rounded-[10px] border border-border p-1">
               {(['fiel', 'csd'] as const).map((t) => (
                 <Pressable
                   key={t}
@@ -401,9 +402,9 @@ export default function OnboardScreen() {
                     setTipo(t);
                     setCerB64(null); setCerName(null); setKeyB64(null); setKeyName(null);
                   }}
-                  className={`flex-1 items-center rounded-lg py-2 ${tipo === t ? 'bg-[#0B57D0]' : 'bg-transparent'}`}
+                  className={`flex-1 items-center rounded-lg py-2 ${tipo === t ? 'bg-primary' : 'bg-transparent'}`}
                 >
-                  <Text className={`text-sm font-semibold ${tipo === t ? 'text-white' : 'text-[#6B7280]'}`}>
+                  <Text className={`text-sm font-semibold ${tipo === t ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
                     {t === 'fiel' ? 'e-firma (FIEL)' : 'CSD (firmar)'}
                   </Text>
                 </Pressable>
@@ -412,18 +413,18 @@ export default function OnboardScreen() {
 
             <Pressable
               onPress={() => pickFile('cer')}
-              className="rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
+              className="rounded-[10px] border border-border bg-card py-3 active:bg-accent"
             >
-              <Text className="text-center text-sm font-semibold text-[#1F2937]">
+              <Text className="text-center text-sm font-semibold text-foreground">
                 {cerName ? `Certificado: ${cerName}` : 'Subir certificado (.cer)'}
               </Text>
             </Pressable>
 
             <Pressable
               onPress={() => pickFile('key')}
-              className="rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
+              className="rounded-[10px] border border-border bg-card py-3 active:bg-accent"
             >
-              <Text className="text-center text-sm font-semibold text-[#1F2937]">
+              <Text className="text-center text-sm font-semibold text-foreground">
                 {keyName ? `Llave: ${keyName}` : 'Subir llave privada (.key)'}
               </Text>
             </Pressable>
@@ -437,30 +438,30 @@ export default function OnboardScreen() {
             <Pressable
               onPress={() => void submitAdd()}
               disabled={submitting}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
+              className="items-center rounded-[10px] bg-primary py-3 active:bg-primary"
             >
               {submitting
                 ? <ActivityIndicator size="small" color="#fff" />
-                : <Text className="text-[15px] font-semibold text-white">Guardar e-firma</Text>}
+                : <Text className="text-[15px] font-semibold text-primary-foreground">Guardar e-firma</Text>}
             </Pressable>
 
             {formError ? (
-              <Text className="rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{formError}</Text>
+              <Text className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{formError}</Text>
             ) : null}
             {formNotice ? (
-              <Text className="rounded-lg bg-[#EAF6EE] p-3 text-sm text-[#1B873B]">{formNotice}</Text>
+              <Text className="rounded-lg bg-secondary p-3 text-sm text-foreground">{formNotice}</Text>
             ) : null}
 
             <Pressable
               onPress={() => { setMode('list'); setFormError(null); setFormNotice(null); }}
-              className="items-center rounded-[10px] border border-[#E5E7EB] bg-white py-3 active:bg-[#F3F6FC]"
+              className="items-center rounded-[10px] border border-border bg-card py-3 active:bg-accent"
             >
-              <Text className="text-[15px] font-semibold text-[#6B7280]">← Volver a la lista</Text>
+              <Text className="text-[15px] font-semibold text-muted-foreground">← Volver a la lista</Text>
             </Pressable>
           </View>
         )}
 
-        <Text className="mt-4 text-xs leading-relaxed text-[#6B7280]">
+        <Text className="mt-4 text-xs leading-relaxed text-muted-foreground">
           La contraseña se guarda solo en el keyring del sistema para firmar. Nunca se sube ni sale de esta máquina.
         </Text>
       </View>

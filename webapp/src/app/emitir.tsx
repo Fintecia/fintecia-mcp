@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  TextInput,
-  ScrollView,
-  ActivityIndicator,
-  Linking,
-} from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
-import { esMontoPositivo, mensajeErrorEmision } from '../lib/validar-factura';
+import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { Combobox } from '@/components/ui/combobox';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Price } from '@/components/ui/price';
+import { ConceptoSearch } from '@/components/ConceptoSearch';
+import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { esMontoPositivo } from '../lib/validar-factura';
 
 interface Client {
   id: string;
@@ -21,10 +22,6 @@ interface Client {
   emails: string[];
 }
 
-/**
- * Tipo de IVA del concepto. El SAT admite Tasa (16% o 0%) y Exento. La tasa
- * NO se hardcodea: depende del concepto y su tratamiento fiscal.
- */
 type IvaTipo = '16' | '0' | 'exento';
 
 const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
@@ -33,28 +30,52 @@ const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
   { key: 'exento', label: 'Exento' },
 ];
 
+interface ConceptoLine {
+  id: string;
+  claveProdServ: string;
+  descripcion: string;
+  cantidad: string;
+  claveUnidad: string;
+  valorUnitario: string;
+  ivaTipo: IvaTipo;
+}
+
+let nextId = 1;
+function nuevoConcepto(): ConceptoLine {
+  return {
+    id: `c${nextId++}`,
+    claveProdServ: '',
+    descripcion: '',
+    cantidad: '1',
+    claveUnidad: 'E48',
+    valorUnitario: '',
+    ivaTipo: '16',
+  };
+}
+
 /**
- * Emisión "facturar en un clic" (webapp). Recolecta receptor (del catálogo) +
- * un concepto con su tipo de IVA, arma el traslado y POSTea a /api/emitir (el
- * MCP firma/timbra y devuelve UUID + PDF en base64).
+ * Emisión "facturar en un clic" (webapp). Emisor + receptor + N conceptos
+ * (colapsables, uno abierto a la vez). POSTea a /api/emitir.
  */
 export default function EmitirScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const router = useRouter();
+  const { catalogos } = useCatalogos();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [clientId, setClientId] = useState<string | null>(null);
   const [regimen, setRegimen] = useState('612');
   const [lugarExpedicion, setLugarExpedicion] = useState('97000');
-  const [claveProdServ, setClaveProdServ] = useState('84111500');
-  const [descripcion, setDescripcion] = useState('');
-  const [cantidad, setCantidad] = useState('1');
-  const [valorUnitario, setValorUnitario] = useState('');
-  const [ivaTipo, setIvaTipo] = useState<IvaTipo>('16');
+  const [clientId, setClientId] = useState<string | null>(null);
+
+  const [conceptos, setConceptos] = useState<ConceptoLine[]>([nuevoConcepto()]);
+  const [openConceptId, setOpenConceptId] = useState<string | null>('c1');
 
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<{ uuid: string; total: number; pdfBase64: string } | null>(null);
+  const [result, setResult] = useState<{ uuid: string; total: number; pdfBase64: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -80,33 +101,52 @@ export default function EmitirScreen() {
 
   const selected = clients.find((c) => c.id === clientId) ?? null;
 
-  const cantidadNum = Number(cantidad);
-  const valorNum = Number(valorUnitario);
-  const cantidadValida = esMontoPositivo(cantidad);
-  const valorValido = esMontoPositivo(valorUnitario);
+  const updateConcepto = (id: string, patch: Partial<ConceptoLine>) =>
+    setConceptos((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
 
-  const base = (cantidadValida ? cantidadNum : 0) * (valorValido ? valorNum : 0);
-  const isExento = ivaTipo === 'exento';
-  const tasaOCuota = ivaTipo === '16' ? 0.16 : ivaTipo === '0' ? 0 : null;
-  const ivaImporte = isExento ? 0 : base * (tasaOCuota ?? 0);
+  const removeConcepto = (id: string) =>
+    setConceptos((prev) => (prev.length > 1 ? prev.filter((c) => c.id !== id) : prev));
 
-  const traslados = isExento
-    ? [{ impuesto: '002', tipoFactor: 'Exento', tasaOCuota: null, base: 0, importe: 0 }]
-    : [{ impuesto: '002', tipoFactor: 'Tasa', tasaOCuota, base, importe: ivaImporte }];
+  const addConcepto = () => {
+    const c = nuevoConcepto();
+    setConceptos((prev) => [...prev, c]);
+    // Minimizar los anteriores y abrir el nuevo.
+    setOpenConceptId(c.id);
+  };
+
+  const lineas = conceptos.map((c) => {
+    const cantidadNum = Number(c.cantidad);
+    const valorNum = Number(c.valorUnitario);
+    const ok = esMontoPositivo(c.cantidad) && esMontoPositivo(c.valorUnitario);
+    const base = ok ? cantidadNum * valorNum : 0;
+    const isExento = c.ivaTipo === 'exento';
+    const tasa = c.ivaTipo === '16' ? 0.16 : c.ivaTipo === '0' ? 0 : null;
+    const iva = isExento ? 0 : base * (tasa ?? 0);
+    return { c, base, iva, isExento, tasa };
+  });
+  const totalBase = lineas.reduce((s, l) => s + l.base, 0);
+  const totalIva = lineas.reduce((s, l) => s + l.iva, 0);
 
   const emitir = async () => {
-    const error = mensajeErrorEmision({
-      selected: selected !== null,
-      descripcion,
-      cantidad,
-      valorUnitario,
-    });
-    if (error) {
-      setError(error);
+    if (!selected) {
+      setError('Selecciona un cliente (receptor).');
       return;
     }
-    // `mensajeErrorEmision` ya garantizó que hay cliente (narrowing para TS).
-    const cliente = selected!;
+    for (const c of conceptos) {
+      if (!c.claveProdServ) {
+        setError('Cada concepto necesita una clave ProdServ.');
+        return;
+      }
+      if (!c.descripcion.trim()) {
+        setError('Cada concepto necesita una descripción.');
+        return;
+      }
+      if (!esMontoPositivo(c.cantidad) || !esMontoPositivo(c.valorUnitario)) {
+        setError('Cada concepto necesita cantidad y valor unitario válidos (mayores a cero).');
+        return;
+      }
+    }
+
     setSending(true);
     setError(null);
     setResult(null);
@@ -118,23 +158,31 @@ export default function EmitirScreen() {
           emisorRfc: rfc,
           emisorRegimenFiscal: regimen,
           receptor: {
-            rfc: cliente.rfc,
-            nombre: cliente.razonSocial,
-            codigoPostal: cliente.codigoPostal,
-            regimenFiscalReceptor: cliente.regimenFiscalReceptor,
-            usoCfdi: cliente.usoCfdi,
+            rfc: selected.rfc,
+            nombre: selected.razonSocial,
+            codigoPostal: selected.codigoPostal,
+            regimenFiscalReceptor: selected.regimenFiscalReceptor,
+            usoCfdi: selected.usoCfdi,
           },
-          conceptos: [
-            {
-              claveProdServ,
-              cantidad: cantidadNum,
-              claveUnidad: 'E48',
-              descripcion,
-              valorUnitario: valorNum,
-              objetoImp: '02',
-              traslados,
-            },
-          ],
+          conceptos: lineas.map((l) => ({
+            claveProdServ: l.c.claveProdServ,
+            cantidad: Number(l.c.cantidad),
+            claveUnidad: l.c.claveUnidad,
+            descripcion: l.c.descripcion.trim(),
+            valorUnitario: Number(l.c.valorUnitario),
+            objetoImp: '02',
+            traslados: l.isExento
+              ? [{ impuesto: '002', tipoFactor: 'Exento', tasaOCuota: null, base: 0, importe: 0 }]
+              : [
+                  {
+                    impuesto: '002',
+                    tipoFactor: 'Tasa',
+                    tasaOCuota: l.tasa,
+                    base: l.base,
+                    importe: l.iva,
+                  },
+                ],
+          })),
           formaPago: '03',
           metodoPago: 'PUE',
           moneda: 'MXN',
@@ -153,47 +201,74 @@ export default function EmitirScreen() {
   };
 
   return (
-    <ScrollView className="flex-1 bg-[#F6F8FC]">
-      <View className="mx-auto w-full max-w-[640px] px-6 py-8">
-        <Text className="text-[22px] font-bold text-[#1F2937]">Facturar</Text>
-        <Text className="mb-6 text-sm text-[#6B7280]">RFC emisor: {rfc}</Text>
+    <ScrollView className="flex-1 bg-background">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} />
+        </HeaderLeft>
+        <HeaderTitle>Facturar</HeaderTitle>
+      </Header>
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
+        <Text variant="muted" className="mb-4 text-sm">RFC emisor: {rfc}</Text>
 
         {error ? (
-          <Text className="mb-4 rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{error}</Text>
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
+            {error}
+          </Text>
         ) : null}
 
         {result ? (
-          <View className="gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-            <Text className="text-sm font-bold text-[#1B873B]">✓ Factura timbrada</Text>
-            <Text className="text-sm text-[#1F2937]">UUID: {result.uuid}</Text>
-            <Text className="text-sm text-[#1F2937]">Total: $ {result.total.toFixed(2)}</Text>
-            <Pressable
-              onPress={() =>
-                Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)
-              }
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
+          <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <Text className="text-sm font-bold text-foreground">✓ Factura timbrada</Text>
+            <Text className="text-sm text-foreground">UUID: {result.uuid}</Text>
+            <Price amount={result.total} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
+            <Button
+              textClassName="text-sm font-semibold"
+              onPress={() => Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)}
             >
-              <Text className="text-sm font-semibold text-white">Ver PDF</Text>
-            </Pressable>
-            <Pressable
+              Ver PDF
+            </Button>
+            <Button
+              variant="outline"
+              textClassName="text-sm font-semibold"
               onPress={() => {
                 setResult(null);
-                setDescripcion('');
-                setValorUnitario('');
+                setConceptos([nuevoConcepto()]);
+                setOpenConceptId('c1');
               }}
-              className="items-center rounded-[10px] border border-[#E5E7EB] py-3"
             >
-              <Text className="text-sm font-semibold text-[#1F2937]">Nueva factura</Text>
-            </Pressable>
+              Nueva factura
+            </Button>
           </View>
         ) : (
           <View className="gap-4">
-            <View>
-              <Text className="mb-2 text-sm font-semibold text-[#1F2937]">Cliente (receptor)</Text>
+            {/* Emisor */}
+            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+              <Text className="text-sm font-bold text-foreground">Emisor</Text>
+              <View>
+                <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
+                <Combobox
+                  options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
+                  value={regimen}
+                  onValueChange={setRegimen}
+                  placeholder="Régimen fiscal emisor"
+                  searchPlaceholder="Buscar régimen..."
+                />
+              </View>
+              <Input
+                value={lugarExpedicion}
+                onChangeText={setLugarExpedicion}
+                placeholder="C.P. lugar expedición"
+              />
+            </View>
+
+            {/* Receptor */}
+            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+              <Text className="text-sm font-bold text-foreground">Receptor</Text>
               {loading ? (
                 <ActivityIndicator size="small" color="#0B57D0" />
               ) : clients.length === 0 ? (
-                <Text className="text-sm text-[#6B7280]">
+                <Text variant="muted" className="text-sm">
                   No tienes clientes. Agrégalos antes de facturar.
                 </Text>
               ) : (
@@ -203,116 +278,132 @@ export default function EmitirScreen() {
                       key={c.id}
                       onPress={() => setClientId(c.id)}
                       className={`rounded-xl border px-4 py-3 ${
-                        clientId === c.id ? 'border-[#0B57D0] bg-[#EDF3FC]' : 'border-[#E5E7EB] bg-white'
+                        clientId === c.id ? 'border-primary bg-accent' : 'border-border bg-card'
                       }`}
+                      accessibilityRole="button"
                     >
-                      <Text className="text-sm font-semibold text-[#1F2937]">{c.razonSocial}</Text>
-                      <Text className="text-xs text-[#6B7280]">{c.rfc} · {c.usoCfdi}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-            </View>
-
-            <View className="gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-5">
-              <Text className="text-sm font-bold text-[#1F2937]">Concepto</Text>
-              <TextInput
-                value={descripcion}
-                onChangeText={setDescripcion}
-                placeholder="Descripción (ej. Servicio de desarrollo)"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-              />
-              <View className="flex-row gap-3">
-                <TextInput
-                  value={cantidad}
-                  onChangeText={setCantidad}
-                  placeholder="Cantidad"
-                  keyboardType="decimal-pad"
-                  className="flex-1 rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-                />
-                <TextInput
-                  value={valorUnitario}
-                  onChangeText={setValorUnitario}
-                  placeholder="Valor unitario (MXN)"
-                  keyboardType="decimal-pad"
-                  className="flex-[2] rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-                />
-              </View>
-              <TextInput
-                value={claveProdServ}
-                onChangeText={setClaveProdServ}
-                placeholder="Clave ProdServ"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-              />
-              <TextInput
-                value={regimen}
-                onChangeText={setRegimen}
-                placeholder="Régimen fiscal emisor (ej. 612)"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-              />
-              <TextInput
-                value={lugarExpedicion}
-                onChangeText={setLugarExpedicion}
-                placeholder="C.P. lugar expedición"
-                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-              />
-
-              <View>
-                <Text className="mb-2 text-sm font-semibold text-[#1F2937]">IVA</Text>
-                <View className="flex-row gap-2">
-                  {IVA_OPCIONES.map((op) => (
-                    <Pressable
-                      key={op.key}
-                      onPress={() => setIvaTipo(op.key)}
-                      className={`flex-1 items-center rounded-lg border px-3 py-2.5 ${
-                        ivaTipo === op.key
-                          ? 'border-[#0B57D0] bg-[#EDF3FC]'
-                          : 'border-[#E5E7EB] bg-white'
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-semibold ${
-                          ivaTipo === op.key ? 'text-[#0B57D0]' : 'text-[#1F2937]'
-                        }`}
-                      >
-                        {op.label}
+                      <Text className="text-sm font-semibold text-foreground">{c.razonSocial}</Text>
+                      <Text variant="muted" className="text-xs">
+                        {c.rfc} · {c.usoCfdi}
                       </Text>
                     </Pressable>
                   ))}
                 </View>
-              </View>
+              )}
+            </View>
 
+            {/* Conceptos (N, colapsables) */}
+            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+              <Text className="text-sm font-bold text-foreground">Conceptos</Text>
+              {conceptos.map((c, idx) => (
+                <Collapsible
+                  key={c.id}
+                  open={openConceptId === c.id}
+                  onOpenChange={(o) => setOpenConceptId(o ? c.id : null)}
+                  className="rounded-xl border border-border"
+                >
+                  <CollapsibleTrigger className="px-4 py-3">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <Text className="flex-1 text-sm font-semibold text-foreground" numberOfLines={1}>
+                        {c.claveProdServ
+                          ? `${c.claveProdServ} · ${c.descripcion}`
+                          : `Concepto ${idx + 1}`}
+                      </Text>
+                      <Text variant="muted" className="text-xs">
+                        {openConceptId === c.id ? '▲' : '▼'}
+                      </Text>
+                    </View>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="gap-2 px-4 pb-4">
+                    <ConceptoSearch
+                      value={c.claveProdServ}
+                      valueLabel={c.descripcion}
+                      onSelect={(clave, desc) =>
+                        updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
+                      }
+                    />
+                    <View className="flex-row gap-3">
+                      <Input
+                        value={c.cantidad}
+                        onChangeText={(t) => updateConcepto(c.id, { cantidad: t })}
+                        placeholder="Cantidad"
+                        keyboardType="decimal-pad"
+                        className="flex-1"
+                      />
+                      <Combobox
+                        className="flex-1"
+                        options={toComboboxOptions(catalogos?.claveUnidad ?? [])}
+                        value={c.claveUnidad}
+                        onValueChange={(v) => updateConcepto(c.id, { claveUnidad: v })}
+                        placeholder="Unidad"
+                      />
+                    </View>
+                    <Input
+                      value={c.valorUnitario}
+                      onChangeText={(t) => updateConcepto(c.id, { valorUnitario: t })}
+                      placeholder="Valor unitario (MXN)"
+                      keyboardType="decimal-pad"
+                    />
+                    <View>
+                      <Text className="mb-2 text-sm font-semibold text-foreground">IVA</Text>
+                      <View className="flex-row gap-2">
+                        {IVA_OPCIONES.map((op) => (
+                          <Pressable
+                            key={op.key}
+                            onPress={() => updateConcepto(c.id, { ivaTipo: op.key })}
+                            className={`flex-1 items-center rounded-lg border px-3 py-2.5 ${
+                              c.ivaTipo === op.key ? 'border-primary bg-accent' : 'border-border bg-card'
+                            }`}
+                            accessibilityRole="button"
+                          >
+                            <Text
+                              className={`text-sm font-semibold ${
+                                c.ivaTipo === op.key ? 'text-primary' : 'text-foreground'
+                              }`}
+                            >
+                              {op.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                    {conceptos.length > 1 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        textClassName="text-xs font-semibold text-destructive"
+                        onPress={() => removeConcepto(c.id)}
+                      >
+                        Quitar
+                      </Button>
+                    ) : null}
+                  </CollapsibleContent>
+                </Collapsible>
+              ))}
+              <Button variant="outline" textClassName="font-semibold" onPress={addConcepto}>
+                Agregar concepto
+              </Button>
+            </View>
+
+            {/* Total */}
+            <View className="gap-2 rounded-2xl border border-border bg-card p-5">
               <View className="flex-row justify-between">
-                <Text className="text-sm text-[#6B7280]">Subtotal</Text>
-                <Text className="text-sm font-semibold text-[#1F2937]">$ {base.toFixed(2)}</Text>
+                <Text variant="muted" className="text-sm">Subtotal</Text>
+                <Price amount={totalBase} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
               </View>
               <View className="flex-row justify-between">
-                <Text className="text-sm text-[#6B7280]">
-                  {isExento ? 'Exento' : `IVA (${ivaTipo}%)`}
-                </Text>
-                <Text className="text-sm font-semibold text-[#1F2937]">
-                  {isExento ? '—' : `$ ${ivaImporte.toFixed(2)}`}
-                </Text>
+                <Text variant="muted" className="text-sm">IVA</Text>
+                <Price amount={totalIva} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
               </View>
               <View className="flex-row justify-between">
-                <Text className="text-sm font-bold text-[#1F2937]">Total</Text>
-                <Text className="text-sm font-bold text-[#1F2937]">
-                  $ {(base + ivaImporte).toFixed(2)}
-                </Text>
+                <Text className="text-sm font-bold text-foreground">Total</Text>
+                <Price amount={totalBase + totalIva} currency="MXN" locale="es-MX" textClassName="text-sm font-bold" />
               </View>
             </View>
 
-            <Pressable
-              onPress={emitir}
-              disabled={sending}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-            >
-              {sending ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text className="text-[15px] font-semibold text-white">Facturar en un clic</Text>
-              )}
-            </Pressable>
+            <Button onPress={emitir} loading={sending} textClassName="text-[15px] font-semibold">
+              Facturar en un clic
+            </Button>
           </View>
         )}
       </View>

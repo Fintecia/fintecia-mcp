@@ -1,12 +1,10 @@
 import { useState } from 'react';
-import {
-  View,
-  Text,
-  Pressable,
-  ActivityIndicator,
-  TextInput,
-} from 'react-native';
+import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Text } from '@/components/ui/text';
 
 /**
  * Desbloquear premium (FEP #204, T7/S6): challenge de e-firma.
@@ -56,70 +54,65 @@ export default function PremiumScreen() {
   };
 
   return (
-    <View className="flex-1 items-center justify-center bg-[#F6F8FC] px-6">
-      <View className="w-full max-w-[440px] rounded-2xl border border-[#E5E7EB] bg-white p-8 shadow-lg">
-        <View className="mb-4 h-10 w-10 items-center justify-center rounded-[10px] bg-[#0B57D0]">
-          <Text className="text-lg font-extrabold text-white">F</Text>
-        </View>
+    <View className="flex-1 bg-background">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+        </HeaderLeft>
+        <HeaderTitle>Premium</HeaderTitle>
+      </Header>
+      <View className="flex-1 items-center justify-center px-6">
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
+          <Text variant="h3">Desbloquear premium</Text>
+          <Text variant="muted" className="mb-4 mt-1.5 leading-relaxed">
+            Firmamos un reto con tu e-firma local para comprobar que es tuya. Tu llave nunca sale
+            de esta máquina.
+          </Text>
 
-        <Text className="text-[22px] font-bold tracking-tight text-[#1F2937]">
-          Desbloquear premium
-        </Text>
-        <Text className="mt-1.5 mb-4 text-sm leading-relaxed text-[#6B7280]">
-          Firmamos un reto con tu e-firma local para comprobar que es tuya. Tu llave nunca sale
-          de esta máquina.
-        </Text>
-
-        {done ? (
-          <View className="gap-4">
-            <View className="rounded-lg bg-[#EAF6EE] p-3">
-              <Text className="text-sm font-semibold text-[#1B873B]">
-                Premium activado ✓ · RFC {done}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => router.replace('/')}
-              className="items-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-            >
-              <Text className="text-[15px] font-semibold text-white">Continuar</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View className="gap-3">
-            <TextInput
-              value={rfc}
-              onChangeText={(t) => setRfc(t.toUpperCase())}
-              placeholder="RFC de tu e-firma"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={13}
-              className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#1F2937]"
-            />
-
-            <Pressable
-              onPress={unlock}
-              disabled={loading}
-              className="mt-1 flex-row items-center justify-center rounded-[10px] bg-[#0B57D0] py-3 active:bg-[#0842A0]"
-            >
-              {loading ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text className="text-[15px] font-semibold text-white">
-                  Firmar y activar premium
+          {done ? (
+            <View className="gap-4">
+              <View className="rounded-lg bg-secondary p-3">
+                <Text className="text-sm font-semibold text-foreground">
+                  Premium activado ✓ · RFC {done}
                 </Text>
-              )}
-            </Pressable>
+              </View>
+              <Button onPress={() => router.replace('/dashboard')} textClassName="text-[15px] font-semibold">
+                Continuar
+              </Button>
+            </View>
+          ) : (
+            <View className="gap-3">
+              <Input
+                value={rfc}
+                onChangeText={(t) => setRfc(t.toUpperCase())}
+                placeholder="RFC de tu e-firma"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={13}
+              />
 
-            {error ? (
-              <Text className="rounded-lg bg-[#FBECEB] p-3 text-sm text-[#B3261E]">{error}</Text>
-            ) : null}
-          </View>
-        )}
+              <Button
+                onPress={unlock}
+                loading={loading}
+                textClassName="text-[15px] font-semibold"
+                className="mt-1"
+              >
+                Firmar y activar premium
+              </Button>
 
-        <Text className="mt-4 text-xs leading-relaxed text-[#6B7280]">
-          Premium incluye el auto-track (descarga automática de tus CFDI) y el cálculo anual de
-          deducciones.
-        </Text>
+              {error ? (
+                <Text variant="small" className="rounded-lg bg-destructive/10 p-3 text-destructive">
+                  {error}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
+          <Text variant="muted" className="mt-4 text-xs leading-relaxed">
+            Premium incluye el auto-track (descarga automática de tus CFDI) y el cálculo anual de
+            deducciones.
+          </Text>
+        </View>
       </View>
     </View>
   );
