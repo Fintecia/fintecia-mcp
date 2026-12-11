@@ -313,14 +313,10 @@ export default function EmitirScreen() {
                   </View>
                   <ConceptoSearch
                     value={c.claveProdServ}
+                    valueLabel={c.descripcion}
                     onSelect={(clave, desc) =>
                       updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
                     }
-                  />
-                  <Input
-                    value={c.descripcion}
-                    onChangeText={(t) => updateConcepto(c.id, { descripcion: t })}
-                    placeholder="Descripción"
                   />
                   <View className="flex-row gap-3">
                     <Input

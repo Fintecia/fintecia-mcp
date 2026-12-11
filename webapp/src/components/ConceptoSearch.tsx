@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils';
 interface ConceptoSearchProps {
   /** Clave ProdServ seleccionada (para mostrar en el placeholder). */
   value: string;
+  /** Descripción de la clave seleccionada (para mostrar clave · descripción). */
+  valueLabel?: string;
   onSelect: (clave: string, descripcion: string) => void;
   placeholder?: string;
 }
@@ -20,7 +22,7 @@ interface Resultado {
  * teclado (↑/↓/Enter/Esc). El catálogo completo vive en Firestore (~50k claves),
  * por eso no se carga en un combobox local.
  */
-export function ConceptoSearch({ value, onSelect, placeholder }: ConceptoSearchProps) {
+export function ConceptoSearch({ value, valueLabel, onSelect, placeholder }: ConceptoSearchProps) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState<Resultado[]>([]);
@@ -95,7 +97,7 @@ export function ConceptoSearch({ value, onSelect, placeholder }: ConceptoSearchP
         className="min-h-10 rounded-md border border-input bg-background px-3 text-foreground text-base"
         value={query}
         onChangeText={onQueryChange}
-        placeholder={value ? `Clave: ${value}` : (placeholder ?? 'Buscar clave ProdServ...')}
+        placeholder={value ? (valueLabel ? `${value} · ${valueLabel}` : value) : (placeholder ?? 'Buscar clave ProdServ...')}
         placeholderTextColor="#9ca3af"
         autoCorrect={false}
         autoCapitalize="none"
