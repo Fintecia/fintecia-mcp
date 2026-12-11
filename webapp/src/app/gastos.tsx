@@ -160,7 +160,7 @@ export default function GastosScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton onPress={() => router.back()} />
+          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
         </HeaderLeft>
         <HeaderTitle>Pedir factura</HeaderTitle>
       </Header>

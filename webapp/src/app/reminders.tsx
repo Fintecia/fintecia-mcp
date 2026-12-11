@@ -58,7 +58,7 @@ export default function RemindersScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton onPress={() => router.back()} />
+          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
         </HeaderLeft>
         <HeaderTitle>Recordatorios</HeaderTitle>
       </Header>
