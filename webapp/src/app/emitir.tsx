@@ -6,6 +6,8 @@ import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
+import { Price } from '@/components/ui/price';
 import { ConceptoSearch } from '@/components/ConceptoSearch';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { esMontoPositivo } from '../lib/validar-factura';
@@ -52,9 +54,8 @@ function nuevoConcepto(): ConceptoLine {
 }
 
 /**
- * Emisión "facturar en un clic" (webapp). Emisor + receptor (del catálogo) +
- * N conceptos (clave ProdServ por typeahead, cantidad, unidad, descripción,
- * valor unitario, IVA). POSTea a /api/emitir (el MCP firma/timbra).
+ * Emisión "facturar en un clic" (webapp). Emisor + receptor + N conceptos
+ * (colapsables, uno abierto a la vez). POSTea a /api/emitir.
  */
 export default function EmitirScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
@@ -64,15 +65,12 @@ export default function EmitirScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Emisor
   const [regimen, setRegimen] = useState('612');
   const [lugarExpedicion, setLugarExpedicion] = useState('97000');
-
-  // Receptor
   const [clientId, setClientId] = useState<string | null>(null);
 
-  // Conceptos (N)
   const [conceptos, setConceptos] = useState<ConceptoLine[]>([nuevoConcepto()]);
+  const [openConceptId, setOpenConceptId] = useState<string | null>('c1');
 
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ uuid: string; total: number; pdfBase64: string } | null>(
@@ -109,9 +107,13 @@ export default function EmitirScreen() {
   const removeConcepto = (id: string) =>
     setConceptos((prev) => (prev.length > 1 ? prev.filter((c) => c.id !== id) : prev));
 
-  const addConcepto = () => setConceptos((prev) => [...prev, nuevoConcepto()]);
+  const addConcepto = () => {
+    const c = nuevoConcepto();
+    setConceptos((prev) => [...prev, c]);
+    // Minimizar los anteriores y abrir el nuevo.
+    setOpenConceptId(c.id);
+  };
 
-  // Cálculo por concepto (base + IVA).
   const lineas = conceptos.map((c) => {
     const cantidadNum = Number(c.cantidad);
     const valorNum = Number(c.valorUnitario);
@@ -202,7 +204,7 @@ export default function EmitirScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} />
         </HeaderLeft>
         <HeaderTitle>Facturar</HeaderTitle>
       </Header>
@@ -219,7 +221,7 @@ export default function EmitirScreen() {
           <View className="gap-3 rounded-2xl border border-border bg-card p-5">
             <Text className="text-sm font-bold text-foreground">✓ Factura timbrada</Text>
             <Text className="text-sm text-foreground">UUID: {result.uuid}</Text>
-            <Text className="text-sm text-foreground">Total: $ {result.total.toFixed(2)}</Text>
+            <Price amount={result.total} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
             <Button
               textClassName="text-sm font-semibold"
               onPress={() => Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)}
@@ -232,6 +234,7 @@ export default function EmitirScreen() {
               onPress={() => {
                 setResult(null);
                 setConceptos([nuevoConcepto()]);
+                setOpenConceptId('c1');
               }}
             >
               Nueva factura
@@ -243,9 +246,7 @@ export default function EmitirScreen() {
             <View className="gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Emisor</Text>
               <View>
-                <Text className="mb-1.5 text-sm font-semibold text-foreground">
-                  Régimen fiscal
-                </Text>
+                <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
                 <Combobox
                   options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
                   value={regimen}
@@ -291,15 +292,81 @@ export default function EmitirScreen() {
               )}
             </View>
 
-            {/* Conceptos (N) */}
+            {/* Conceptos (N, colapsables) */}
             <View className="gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Conceptos</Text>
-              {conceptos.map((c) => (
-                <View key={c.id} className="gap-2 rounded-xl border border-border p-4">
-                  <View className="flex-row items-center justify-between">
-                    <Text variant="muted" className="text-xs font-semibold">
-                      Concepto
-                    </Text>
+              {conceptos.map((c, idx) => (
+                <Collapsible
+                  key={c.id}
+                  open={openConceptId === c.id}
+                  onOpenChange={(o) => setOpenConceptId(o ? c.id : null)}
+                  className="rounded-xl border border-border"
+                >
+                  <CollapsibleTrigger className="px-4 py-3">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <Text className="flex-1 text-sm font-semibold text-foreground" numberOfLines={1}>
+                        {c.claveProdServ
+                          ? `${c.claveProdServ} · ${c.descripcion}`
+                          : `Concepto ${idx + 1}`}
+                      </Text>
+                      <Text variant="muted" className="text-xs">
+                        {openConceptId === c.id ? '▲' : '▼'}
+                      </Text>
+                    </View>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="gap-2 px-4 pb-4">
+                    <ConceptoSearch
+                      value={c.claveProdServ}
+                      valueLabel={c.descripcion}
+                      onSelect={(clave, desc) =>
+                        updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
+                      }
+                    />
+                    <View className="flex-row gap-3">
+                      <Input
+                        value={c.cantidad}
+                        onChangeText={(t) => updateConcepto(c.id, { cantidad: t })}
+                        placeholder="Cantidad"
+                        keyboardType="decimal-pad"
+                        className="flex-1"
+                      />
+                      <Combobox
+                        className="flex-1"
+                        options={toComboboxOptions(catalogos?.claveUnidad ?? [])}
+                        value={c.claveUnidad}
+                        onValueChange={(v) => updateConcepto(c.id, { claveUnidad: v })}
+                        placeholder="Unidad"
+                      />
+                    </View>
+                    <Input
+                      value={c.valorUnitario}
+                      onChangeText={(t) => updateConcepto(c.id, { valorUnitario: t })}
+                      placeholder="Valor unitario (MXN)"
+                      keyboardType="decimal-pad"
+                    />
+                    <View>
+                      <Text className="mb-2 text-sm font-semibold text-foreground">IVA</Text>
+                      <View className="flex-row gap-2">
+                        {IVA_OPCIONES.map((op) => (
+                          <Pressable
+                            key={op.key}
+                            onPress={() => updateConcepto(c.id, { ivaTipo: op.key })}
+                            className={`flex-1 items-center rounded-lg border px-3 py-2.5 ${
+                              c.ivaTipo === op.key ? 'border-primary bg-accent' : 'border-border bg-card'
+                            }`}
+                            accessibilityRole="button"
+                          >
+                            <Text
+                              className={`text-sm font-semibold ${
+                                c.ivaTipo === op.key ? 'text-primary' : 'text-foreground'
+                              }`}
+                            >
+                              {op.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
                     {conceptos.length > 1 ? (
                       <Button
                         variant="ghost"
@@ -310,62 +377,8 @@ export default function EmitirScreen() {
                         Quitar
                       </Button>
                     ) : null}
-                  </View>
-                  <ConceptoSearch
-                    value={c.claveProdServ}
-                    valueLabel={c.descripcion}
-                    onSelect={(clave, desc) =>
-                      updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
-                    }
-                  />
-                  <View className="flex-row gap-3">
-                    <Input
-                      value={c.cantidad}
-                      onChangeText={(t) => updateConcepto(c.id, { cantidad: t })}
-                      placeholder="Cantidad"
-                      keyboardType="decimal-pad"
-                      className="flex-1"
-                    />
-                    <Combobox
-                      className="flex-1"
-                      options={toComboboxOptions(catalogos?.claveUnidad ?? [])}
-                      value={c.claveUnidad}
-                      onValueChange={(v) => updateConcepto(c.id, { claveUnidad: v })}
-                      placeholder="Unidad"
-                    />
-                  </View>
-                  <Input
-                    value={c.valorUnitario}
-                    onChangeText={(t) => updateConcepto(c.id, { valorUnitario: t })}
-                    placeholder="Valor unitario (MXN)"
-                    keyboardType="decimal-pad"
-                  />
-                  <View>
-                    <Text className="mb-2 text-sm font-semibold text-foreground">IVA</Text>
-                    <View className="flex-row gap-2">
-                      {IVA_OPCIONES.map((op) => (
-                        <Pressable
-                          key={op.key}
-                          onPress={() => updateConcepto(c.id, { ivaTipo: op.key })}
-                          className={`flex-1 items-center rounded-lg border px-3 py-2.5 ${
-                            c.ivaTipo === op.key
-                              ? 'border-primary bg-accent'
-                              : 'border-border bg-card'
-                          }`}
-                          accessibilityRole="button"
-                        >
-                          <Text
-                            className={`text-sm font-semibold ${
-                              c.ivaTipo === op.key ? 'text-primary' : 'text-foreground'
-                            }`}
-                          >
-                            {op.label}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </View>
-                </View>
+                  </CollapsibleContent>
+                </Collapsible>
               ))}
               <Button variant="outline" textClassName="font-semibold" onPress={addConcepto}>
                 Agregar concepto
@@ -376,17 +389,15 @@ export default function EmitirScreen() {
             <View className="gap-2 rounded-2xl border border-border bg-card p-5">
               <View className="flex-row justify-between">
                 <Text variant="muted" className="text-sm">Subtotal</Text>
-                <Text className="text-sm font-semibold text-foreground">$ {totalBase.toFixed(2)}</Text>
+                <Price amount={totalBase} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
               </View>
               <View className="flex-row justify-between">
                 <Text variant="muted" className="text-sm">IVA</Text>
-                <Text className="text-sm font-semibold text-foreground">$ {totalIva.toFixed(2)}</Text>
+                <Price amount={totalIva} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
               </View>
               <View className="flex-row justify-between">
                 <Text className="text-sm font-bold text-foreground">Total</Text>
-                <Text className="text-sm font-bold text-foreground">
-                  $ {(totalBase + totalIva).toFixed(2)}
-                </Text>
+                <Price amount={totalBase + totalIva} currency="MXN" locale="es-MX" textClassName="text-sm font-bold" />
               </View>
             </View>
 

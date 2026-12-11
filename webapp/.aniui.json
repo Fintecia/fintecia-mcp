@@ -80,6 +80,21 @@
       "version": "0.9.0",
       "hash": "01af7b1d",
       "addedAt": "2026-12-10T18:54:04.885Z"
+    },
+    "animate": {
+      "version": "0.9.0",
+      "hash": "9b194e57",
+      "addedAt": "2026-12-11T03:22:22.186Z"
+    },
+    "price": {
+      "version": "0.9.0",
+      "hash": "7210e902",
+      "addedAt": "2026-12-11T03:22:22.187Z"
+    },
+    "collapsible": {
+      "version": "0.9.0",
+      "hash": "af04d783",
+      "addedAt": "2026-12-11T03:22:22.187Z"
     }
   }
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   createServer,
   type Server,
@@ -307,6 +309,18 @@ async function readBody(req: IncomingMessage): Promise<string> {
   let body = "";
   for await (const chunk of req) body += chunk as string;
   return body;
+}
+
+/** Lee el puerto fijo de la webapp desde `config.json` (fallback 0 = aleatorio). */
+function readWebappPort(): number {
+  try {
+    const raw = readFileSync(join(process.cwd(), "config.json"), "utf8");
+    const cfg = JSON.parse(raw) as { webappPort?: unknown };
+    const p = Number(cfg.webappPort);
+    return Number.isInteger(p) && p > 0 && p < 65536 ? p : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export function startOnboardServer(
@@ -866,7 +880,7 @@ export function startOnboardServer(
       },
     );
 
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(readWebappPort(), "127.0.0.1", () => {
       const addr = server.address();
       if (addr && typeof addr === "object") {
         resolve({ server, url: `http://127.0.0.1:${addr.port}` });
