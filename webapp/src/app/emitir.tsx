@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/component
 import { Price } from '@/components/ui/price';
 import { ConceptoSearch } from '@/components/ConceptoSearch';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { useProfile } from '@/lib/profile';
 import { esMontoPositivo } from '../lib/validar-factura';
 
 interface Client {
@@ -61,13 +62,32 @@ export default function EmitirScreen() {
   const { rfc } = useLocalSearchParams<{ rfc: string }>();
   const router = useRouter();
   const { catalogos } = useCatalogos();
+  const { profile } = useProfile(rfc);
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [regimen, setRegimen] = useState('612');
-  const [lugarExpedicion, setLugarExpedicion] = useState('97000');
+  // Régimen(es) y C.P. salen del perfil fiscal del taxpayer (S4), no de
+  // hardcodes. El primario preselecciona; si hay varios se puede elegir.
+  const regimenes = useMemo(() => {
+    if (profile?.regimenesFiscales?.length) return profile.regimenesFiscales;
+    return profile?.regimenFiscal ? [profile.regimenFiscal] : [];
+  }, [profile]);
+
+  const [regimen, setRegimen] = useState<string>('');
+  const [lugarExpedicion, setLugarExpedicion] = useState('');
   const [clientId, setClientId] = useState<string | null>(null);
+
+  // Efectivo = override del usuario si lo cambió; si no, el primario del perfil.
+  const regimenEfectivo = regimen || regimenes[0] || '';
+  const lugarEfectivo = lugarExpedicion || profile?.codigoPostal || '';
+
+  // Opciones de régimen del emisor = los regimenes configurados en el perfil,
+  // con su descripción desde el catálogo SAT (S4: elegir, no ingresar).
+  const regimenOptions = regimenes.map((clave) => {
+    const desc = catalogos?.regimenFiscal.find((o) => o.clave === clave)?.descripcion;
+    return { value: clave, label: desc ? `${clave} · ${desc}` : clave };
+  });
 
   const [conceptos, setConceptos] = useState<ConceptoLine[]>([nuevoConcepto()]);
   const [openConceptId, setOpenConceptId] = useState<string | null>('c1');
@@ -156,7 +176,7 @@ export default function EmitirScreen() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           emisorRfc: rfc,
-          emisorRegimenFiscal: regimen,
+          emisorRegimenFiscal: regimenEfectivo,
           receptor: {
             rfc: selected.rfc,
             nombre: selected.razonSocial,
@@ -187,7 +207,7 @@ export default function EmitirScreen() {
           metodoPago: 'PUE',
           moneda: 'MXN',
           exportacion: '01',
-          lugarExpedicion,
+          lugarExpedicion: lugarEfectivo,
         }),
       });
       const data = await res.json();
@@ -248,15 +268,17 @@ export default function EmitirScreen() {
               <View>
                 <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
                 <Combobox
-                  options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
-                  value={regimen}
+                  options={regimenOptions}
+                  value={regimenEfectivo}
                   onValueChange={setRegimen}
-                  placeholder="Régimen fiscal emisor"
+                  placeholder={
+                    regimenOptions.length > 0 ? 'Elige uno de tus regimenes' : 'Sin regimenes configurados'
+                  }
                   searchPlaceholder="Buscar régimen..."
                 />
               </View>
               <Input
-                value={lugarExpedicion}
+                value={lugarEfectivo}
                 onChangeText={setLugarExpedicion}
                 placeholder="C.P. lugar expedición"
               />

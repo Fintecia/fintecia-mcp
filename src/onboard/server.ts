@@ -6,7 +6,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { inspectFiel } from "../fiel/fiel.js";
+import { inspectFiel, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { bundledWebappDist } from "../webappDist.js";
 import { resolveWebappDist } from "../ota/resolveDist.js";
@@ -18,7 +18,10 @@ import {
   defaultDownloadsDir,
   defaultIndexFile,
 } from "../fin/cfdiIndex.js";
+import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
+import { readAutoDownloadConfig } from "../sat/autoDownload.js";
+import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
 import { buildFacturaPdf } from "../sat/emision/pdf.js";
@@ -374,10 +377,15 @@ export function startOnboardServer(
           }
           const rfcs = await store.list();
           const efirmas = await Promise.all(
-            rfcs.map(async (rfc) => ({
-              rfc,
-              hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
-            })),
+            rfcs.map(async (rfc) => {
+              const creds = await store.load(rfc, "fiel");
+              return {
+                rfc,
+                razonSocial: creds ? extractRazonSocial(creds.certPem) : null,
+                validTo: creds ? extractValidTo(creds.certPem) : null,
+                hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
+              };
+            }),
           );
           send(200, { efirmas });
           return;
@@ -474,7 +482,7 @@ export function startOnboardServer(
               passwordPersisted = false;
               keychainError = (err as Error).message;
             }
-            send(200, { ok: true, rfc: info.rfc, tipo: credTipo, passwordPersisted, keychainError });
+            send(200, { ok: true, rfc: info.rfc, razonSocial: info.razonSocial, validTo: info.validTo, tipo: credTipo, passwordPersisted, keychainError });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
@@ -872,6 +880,129 @@ export function startOnboardServer(
           // backend ya tiene el RFC vinculado vía `runDownloadJob`.
           if (result.status >= 200 && result.status < 300 && onPremiumUnlocked && unlockedRfc) {
             void Promise.resolve(onPremiumUnlocked(unlockedRfc)).catch(() => {});
+          }
+          return;
+        }
+
+        // Perfil fiscal legible (S3): el MCP reenvía al backend `/api/v1/mcp/profile`
+        // (readRaw, por uid) y devuelve los taxpayers vinculados con razón social,
+        // regimen(es) y C.P.
+        if (req.method === "POST" && req.url === "/api/profile") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/profile`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${session.idToken}` },
+              body: JSON.stringify({}),
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Métricas financieras (S5): el MCP reenvía al backend
+        // `/api/v1/mcp/financials` con el RFC del taxpayer activo. El backend
+        // materializa; la webapp solo lee.
+        if (req.method === "POST" && req.url === "/api/financials") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/financials`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${session.idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // CFDI list/search local (S6): metadata del índice local (sin backend).
+        if (req.method === "POST" && req.url === "/api/cfdi") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { query = "", limit = 100 } = JSON.parse(await readBody(req)) as {
+              query?: string;
+              limit?: number;
+            };
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            const entries = await index.entries();
+            const results = searchEntries(entries, query, limit);
+            send(200, { count: results.length, cfdis: results });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // CFDI detail local (S6): XML crudo del zip puntual (sin backend).
+        if (req.method === "POST" && req.url === "/api/cfdi-detail") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { uuid } = JSON.parse(await readBody(req)) as { uuid: string };
+            if (!uuid) {
+              send(400, { ok: false, error: "uuid es requerido" });
+              return;
+            }
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            const entries = await index.entries();
+            const entry = entries.find((e) => e.uuid === uuid);
+            if (!entry) {
+              send(404, { ok: false, error: `CFDI no encontrado: ${uuid}` });
+              return;
+            }
+            const xml = await readCfdiXml(defaultDownloadsDir(), entry, cifrado);
+            send(200, { entry, xml });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Notificaciones (S7): expiración e-firma/CSD + estado auto-descarga/sync.
+        if (req.method === "GET" && req.url === "/api/notifications") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const result = await buildNotifications({
+              store,
+              autoDownload: readAutoDownloadConfig(),
+              downloadsDir: defaultDownloadsDir(),
+            });
+            send(200, result);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
           }
           return;
         }

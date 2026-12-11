@@ -1,0 +1,100 @@
+import { ScrollView, View, Pressable } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { Text } from '@/components/ui/text';
+import { Badge } from '@/components/ui/badge';
+import { useNotifications } from '@/lib/notifications';
+
+/**
+ * Notificaciones (S7) — expiración de e-firma/CSD + estado de procesos
+ * automáticos (auto-descarga / última sincronización). Solo lectura.
+ */
+export default function NotificacionesScreen() {
+  const router = useRouter();
+  const { data, loading, error } = useNotifications();
+
+  const expiring = (data?.credenciales ?? []).filter((c) => c.expired || c.expiringSoon);
+
+  return (
+    <ScrollView className="flex-1 bg-background">
+      <Header>
+        <HeaderLeft>
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} />
+        </HeaderLeft>
+        <HeaderTitle>Notificaciones</HeaderTitle>
+      </Header>
+
+      <View className="mx-auto w-full max-w-2xl px-6 py-6">
+        {loading ? (
+          <Text variant="muted" className="mt-8 text-center text-sm">Cargando…</Text>
+        ) : error ? (
+          <Text variant="small" className="rounded-lg bg-destructive/10 p-3 text-destructive">{error}</Text>
+        ) : (
+          <View className="gap-6">
+            {/* Credenciales que expiran */}
+            <View>
+              <Text className="mb-3 text-sm font-bold text-foreground">Credenciales</Text>
+              {expiring.length === 0 ? (
+                <Text variant="muted" className="text-sm">Ninguna credencial próxima a vencer. ✓</Text>
+              ) : (
+                <View className="gap-2">
+                  {expiring.map((c) => (
+                    <View key={`${c.rfc}-${c.tipo}`} className="rounded-xl border border-border bg-card p-4">
+                      <View className="flex-row items-center justify-between">
+                        <Text className="text-sm font-semibold text-foreground">
+                          {c.tipo === 'fiel' ? 'e-firma' : 'CSD'} · {c.rfc}
+                        </Text>
+                        <Badge variant={c.expired ? 'destructive' : 'secondary'} textClassName="text-xs">
+                          {c.expired ? 'Vencida' : 'Por vencer'}
+                        </Badge>
+                      </View>
+                      {c.validTo ? (
+                        <Text variant="muted" className="mt-1 text-xs">
+                          Vence el {new Date(c.validTo).toLocaleDateString('es-MX')}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+
+            {/* Procesos automáticos */}
+            <View>
+              <Text className="mb-3 text-sm font-bold text-foreground">Procesos automáticos</Text>
+              <View className="rounded-xl border border-border bg-card p-4">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-sm font-semibold text-foreground">Auto-descarga de CFDI</Text>
+                  <Badge variant={data?.autoDownload.enabled ? 'default' : 'outline'} textClassName="text-xs">
+                    {data?.autoDownload.enabled ? 'Activa' : 'Inactiva'}
+                  </Badge>
+                </View>
+                <Text variant="muted" className="mt-1 text-xs">
+                  {data?.autoDownload.enabled
+                    ? `Descarga automática cada ${data.autoDownload.frequencyHours} h.`
+                    : 'Actívala para que tus CFDI se descarguen solos.'}
+                </Text>
+                {data?.lastSyncAt ? (
+                  <Text variant="muted" className="mt-1 text-xs">
+                    Última sincronización: {new Date(data.lastSyncAt).toLocaleString('es-MX')}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => router.push('/identidad')}
+              className="rounded-xl border border-border bg-card p-4"
+              accessibilityRole="button"
+            >
+              <Text className="text-sm font-semibold text-foreground">Gestionar identidad fiscal →</Text>
+              <Text variant="muted" className="mt-1 text-xs">
+                Renovar o re-ingresar contraseñas de tus credenciales.
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
