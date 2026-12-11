@@ -45,7 +45,7 @@ const ACCIONES = [
     descripcion: 'Registra gastos y sigue el estado de cada proveedor.',
   },
   {
-    ruta: '/clientes',
+    ruta: '/clients',
     titulo: 'Clientes',
     descripcion: 'Tu catálogo de receptores.',
   },

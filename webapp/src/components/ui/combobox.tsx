@@ -1,20 +1,8 @@
-import React, { useState, useMemo, useCallback, useEffect } from "react";
-import {
-  View,
-  TextInput,
-  Pressable,
-  Text,
-  FlatList,
-  SectionList,
-  Modal,
-  ScrollView,
-  useColorScheme,
-  Keyboard,
-  Platform,
-} from "react-native";
+import React, { useState, useMemo, useCallback } from "react";
+import { View, TextInput, Pressable, Text, ScrollView } from "react-native";
 import { cn } from "@/lib/utils";
 import { useThemeColors } from "./theme-provider";
-import { X, ChevronDown } from "lucide-react-native";
+import { X, ChevronDown, ChevronUp } from "lucide-react-native";
 
 export interface ComboboxOption {
   label: string;
@@ -48,7 +36,7 @@ export interface ComboboxProps extends React.ComponentPropsWithoutRef<typeof Vie
   triggerClassName?: string;
 }
 
-// Inline chip for multi-select display
+/** Inline chip para multi-select. */
 function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
   const colors = useThemeColors();
   return (
@@ -59,7 +47,7 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
         className="rounded-full p-0.5"
         accessible={true}
         accessibilityRole="button"
-        accessibilityLabel={`Remove ${label}`}
+        accessibilityLabel={`Quitar ${label}`}
       >
         <X size={12} color={colors.mutedForeground} strokeWidth={2.5} />
       </Pressable>
@@ -67,14 +55,19 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
   );
 }
 
+/**
+ * Combobox inline (web-first): las opciones se renderizan debajo del trigger
+ * (no en un Modal bottom-sheet). Soporta navegación por teclado: ↑/↓ mueven el
+ * resaltado, Enter selecciona, Escape cierra, y tipear filtra.
+ */
 export function Combobox({
   className,
   options,
   value,
   onValueChange,
-  placeholder = "Select...",
-  searchPlaceholder = "Search...",
-  emptyText = "No results found",
+  placeholder = "Seleccionar...",
+  searchPlaceholder = "Buscar...",
+  emptyText = "Sin resultados",
   multiple = false,
   selectedValues = [],
   onSelectedValuesChange,
@@ -90,23 +83,8 @@ export function Combobox({
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [kbHeight, setKbHeight] = useState(0);
-  const dark = useColorScheme() === "dark";
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   const colors = useThemeColors();
-  const caret = colors.foreground;
-
-  // RN Modal doesn't resize for the keyboard on Android (and the sheet is
-  // bottom-anchored), so track the keyboard height and pad the sheet up.
-  useEffect(() => {
-    const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const show = Keyboard.addListener(showEvt, (e) => setKbHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener(hideEvt, () => setKbHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const allOptions = useMemo(
     () => (groups ? groups.flatMap((g) => g.options) : options),
@@ -120,18 +98,11 @@ export function Combobox({
     [multiple, selectedValues, value]
   );
 
-  // Filter logic
-  const filterFn = (opts: ComboboxOption[]) =>
-    opts.filter((o) => o.label.toLowerCase().includes(search.toLowerCase()));
-
-  const filteredOptions = useMemo(() => filterFn(allOptions), [allOptions, search]);
-
-  const filteredSections = useMemo(() => {
-    if (!groups) return [];
-    return groups
-      .map((g) => ({ title: g.label, data: filterFn(g.options) }))
-      .filter((s) => s.data.length > 0);
-  }, [groups, search]);
+  const filteredOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allOptions;
+    return allOptions.filter((o) => o.label.toLowerCase().includes(q));
+  }, [allOptions, search]);
 
   const handleSelect = (val: string) => {
     if (multiple) {
@@ -144,6 +115,7 @@ export function Combobox({
       setOpen(false);
     }
     setSearch("");
+    setHighlightedIndex(0);
   };
 
   const handleClear = () => {
@@ -156,43 +128,32 @@ export function Combobox({
 
   const hasValue = multiple ? selectedValues.length > 0 : !!value;
 
-  // Trigger display
   const triggerLabel = multiple
     ? selectedValues.length > 0
-      ? `${selectedValues.length} selected`
+      ? `${selectedValues.length} seleccionado(s)`
       : placeholder
     : selected?.label ?? placeholder;
 
-  const renderOption = (item: ComboboxOption) => {
-    const sel = isSelected(item.value);
-    if (renderItemProp) {
-      return (
-        <Pressable
-          key={item.value}
-          onPress={() => !item.disabled && handleSelect(item.value)}
-          disabled={item.disabled}
-          className={cn(item.disabled && "opacity-40")}
-        >
-          {renderItemProp(item, sel)}
-        </Pressable>
-      );
+  // Navegación por teclado (web). `onKeyDown` no está en los tipos de RN, así
+  // que se pasa vía cast; en nativo `onSubmitEditing` cubre Enter.
+  const handleKeyDown = (e: {
+    nativeEvent?: { key?: string };
+    key?: string;
+    preventDefault?: () => void;
+  }) => {
+    const key = e.nativeEvent?.key ?? e.key;
+    if (key === "ArrowDown") {
+      e.preventDefault?.();
+      setHighlightedIndex((i) => Math.min(i + 1, filteredOptions.length - 1));
+    } else if (key === "ArrowUp") {
+      e.preventDefault?.();
+      setHighlightedIndex((i) => Math.max(i - 1, 0));
+    } else if (key === "Enter") {
+      const opt = filteredOptions[highlightedIndex];
+      if (opt && !opt.disabled) handleSelect(opt.value);
+    } else if (key === "Escape") {
+      setOpen(false);
     }
-    return (
-      <Pressable
-        className={cn(
-          "ps-5 pe-5 py-3",
-          sel && "bg-accent",
-          item.disabled && "opacity-40",
-          autoHighlight && filteredOptions[0]?.value === item.value && !sel && "bg-accent/50"
-        )}
-        onPress={() => !item.disabled && handleSelect(item.value)}
-        disabled={item.disabled}
-        accessibilityRole="button"
-        accessibilityState={{ selected: sel }}
-      >
-        <Text className="text-foreground">{item.label}</Text>
-      </Pressable>
-    );
   };
 
   return (
@@ -206,12 +167,12 @@ export function Combobox({
           mode === "popup" && "bg-secondary",
           triggerClassName
         )}
-        onPress={() => !disabled && setOpen(true)}
+        onPress={() => !disabled && setOpen((s) => !s)}
         disabled={disabled}
         accessible={true}
         accessibilityRole="button"
-        accessibilityLabel={selected ? `Selected: ${selected.label}` : placeholder}
-        accessibilityState={{ disabled }}
+        accessibilityLabel={selected ? `Seleccionado: ${selected.label}` : placeholder}
+        accessibilityState={{ disabled, expanded: open }}
       >
         <Text
           className={cn(
@@ -226,16 +187,20 @@ export function Combobox({
         <View className="flex-row items-center">
           {clearable && hasValue && (
             <Pressable
-              onPress={(e) => { e.stopPropagation(); handleClear(); }}
+              onPress={() => handleClear()}
               className="p-1 me-1"
               accessible={true}
               accessibilityRole="button"
-              accessibilityLabel="Clear selection"
+              accessibilityLabel="Limpiar selección"
             >
               <X size={14} color={colors.mutedForeground} strokeWidth={2} />
             </Pressable>
           )}
-          <ChevronDown size={16} color={colors.mutedForeground} strokeWidth={2} />
+          {open ? (
+            <ChevronUp size={16} color={colors.mutedForeground} strokeWidth={2} />
+          ) : (
+            <ChevronDown size={16} color={colors.mutedForeground} strokeWidth={2} />
+          )}
         </View>
       </Pressable>
 
@@ -249,9 +214,9 @@ export function Combobox({
                 <Chip
                   key={val}
                   label={opt.label}
-                  onRemove={() => {
-                    onSelectedValuesChange?.(selectedValues.filter((v) => v !== val));
-                  }}
+                  onRemove={() =>
+                    onSelectedValuesChange?.(selectedValues.filter((v) => v !== val))
+                  }
                 />
               ) : null;
             })}
@@ -259,60 +224,74 @@ export function Combobox({
         </ScrollView>
       )}
 
-      {/* Modal */}
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable
-          className="flex-1 bg-black/50 justify-end"
-          style={{ paddingBottom: kbHeight }}
-          onPress={() => setOpen(false)}
-        >
-          <Pressable className="bg-card rounded-t-2xl max-h-96 pb-8" onPress={() => {}}>
-            <View className="items-center py-3">
-              <View className="w-10 h-1 rounded-full bg-muted" />
-            </View>
-            <View className="px-4 pb-3">
-              <TextInput
-                className="min-h-10 px-3 rounded-md border border-input bg-background text-foreground text-base"
-                placeholder={searchPlaceholder}
-                placeholderTextColor={colors.mutedForeground}
-                keyboardAppearance={dark ? "dark" : "light"}
-                selectionColor={caret}
-                cursorColor={caret}
-                value={search}
-                onChangeText={setSearch}
-                autoFocus
-                accessibilityLabel="Search options"
-              />
-            </View>
-            {groups ? (
-              <SectionList
-                sections={filteredSections}
-                keyExtractor={(item) => item.value}
-                renderSectionHeader={({ section }) => (
-                  <View className="px-5 py-2 bg-card">
-                    <Text className="text-xs font-semibold text-muted-foreground uppercase">
-                      {section.title}
-                    </Text>
-                  </View>
-                )}
-                renderItem={({ item }) => renderOption(item)}
-                ListEmptyComponent={
-                  <Text className="text-muted-foreground text-center py-4">{emptyText}</Text>
-                }
-              />
+      {/* Dropdown inline */}
+      {open ? (
+        <View className="mt-1 overflow-hidden rounded-md border border-input bg-card">
+          <TextInput
+            className="min-h-10 border-b border-input bg-background px-3 text-foreground text-base"
+            placeholder={searchPlaceholder}
+            placeholderTextColor={colors.mutedForeground}
+            value={search}
+            onChangeText={(t) => {
+              setSearch(t);
+              setHighlightedIndex(0);
+            }}
+            autoFocus
+            accessibilityLabel="Buscar opciones"
+            onSubmitEditing={() => {
+              const opt = filteredOptions[highlightedIndex];
+              if (opt && !opt.disabled) handleSelect(opt.value);
+            }}
+            onKeyPress={(e) => {
+              if (e.nativeEvent.key === "Escape") setOpen(false);
+            }}
+            onKeyDown={(e) => handleKeyDown(e)}
+          />
+          <ScrollView
+            style={{ maxHeight: 240 }}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            {filteredOptions.length === 0 ? (
+              <Text className="py-4 text-center text-muted-foreground">{emptyText}</Text>
             ) : (
-              <FlatList
-                data={filteredOptions}
-                keyExtractor={(item) => item.value}
-                ListEmptyComponent={
-                  <Text className="text-muted-foreground text-center py-4">{emptyText}</Text>
+              filteredOptions.map((item, idx) => {
+                const sel = isSelected(item.value);
+                const highlighted =
+                  autoHighlight || highlightedIndex === idx;
+                if (renderItemProp) {
+                  return (
+                    <Pressable
+                      key={item.value}
+                      onPress={() => !item.disabled && handleSelect(item.value)}
+                      disabled={item.disabled}
+                      className={cn(highlighted && !sel && "bg-accent/50", item.disabled && "opacity-40")}
+                    >
+                      {renderItemProp(item, sel)}
+                    </Pressable>
+                  );
                 }
-                renderItem={({ item }) => renderOption(item)}
-              />
+                return (
+                  <Pressable
+                    key={item.value}
+                    onPress={() => !item.disabled && handleSelect(item.value)}
+                    disabled={item.disabled}
+                    className={cn(
+                      "px-4 py-2.5",
+                      sel || (highlighted && !sel) ? "bg-accent" : "",
+                      item.disabled && "opacity-40"
+                    )}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: sel }}
+                  >
+                    <Text className="text-foreground">{item.label}</Text>
+                  </Pressable>
+                );
+              })
             )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </ScrollView>
+        </View>
+      ) : null}
     </View>
   );
 }
