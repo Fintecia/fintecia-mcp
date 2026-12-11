@@ -567,6 +567,22 @@ export function startOnboardServer(
           return;
         }
 
+        // Proxy de los catálogos SAT (públicos, estáticos) al backend. Sin auth:
+        // son datos del SAT, no del taxpayer. La webapp los cachea (localStorage
+        // + TTL), así que este proxy solo reenvía.
+        if (req.method === "POST" && req.url === "/api/catalogos") {
+          try {
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/catalogos`, {
+              method: "POST",
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
         // Proxy del resumen anual de deducciones (premium) al backend. La webapp
         // le pega acá (same-origin) y el MCP reenvía con el ID token.
         if (req.method === "POST" && req.url === "/api/deducciones-anual") {

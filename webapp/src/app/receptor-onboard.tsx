@@ -1,29 +1,8 @@
 import { useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-
-/**
- * Régimen fiscal (catálogo SAT `c_RegimenFiscal`, CFDI 4.0). Claves vigentes
- * que aplican a Persona Física — la plataforma atiende a CUALQUIER
- * contribuyente PF. La validación contra el SAT es follow-up.
- */
-const REGIMENES = [
-  { clave: '605', label: 'Sueldos y salarios' },
-  { clave: '606', label: 'Arrendamiento' },
-  { clave: '607', label: 'Enajenación o adquisición de bienes' },
-  { clave: '608', label: 'Demás ingresos' },
-  { clave: '610', label: 'Residente en el extranjero' },
-  { clave: '611', label: 'Ingresos por dividendos' },
-  { clave: '612', label: 'Actividad empresarial y profesional' },
-  { clave: '614', label: 'Ingresos por intereses' },
-  { clave: '615', label: 'Ingresos por premios' },
-  { clave: '616', label: 'Sin obligaciones fiscales' },
-  { clave: '621', label: 'Incorporación fiscal (RIF)' },
-  { clave: '625', label: 'Plataformas tecnológicas' },
-  { clave: '626', label: 'RESICO' },
-] as const;
-
-type RegimenClave = (typeof REGIMENES)[number]['clave'];
+import SearchableSelect from '@/components/SearchableSelect';
+import { useCatalogos } from '@/lib/catalogos';
 
 // RFC: 13 caracteres (persona física) o 12 (persona moral), alfanumérico.
 const RFC_PF_RE = /^[A-ZÑ&]{4}\d{6}[A-Z0-9]{3}$/;
@@ -39,7 +18,7 @@ interface Capturado {
   rfc: string;
   razonSocial: string;
   codigoPostal: string;
-  regimen: RegimenClave;
+  regimen: string;
 }
 
 /**
@@ -49,13 +28,19 @@ interface Capturado {
  */
 export default function ReceptorOnboardScreen() {
   const router = useRouter();
+  const { catalogos } = useCatalogos();
   const [rfc, setRfc] = useState('');
   const [razonSocial, setRazonSocial] = useState('');
   const [codigoPostal, setCodigoPostal] = useState('');
-  const [regimen, setRegimen] = useState<RegimenClave | null>(null);
+  const [regimen, setRegimen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Capturado | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Régimen fiscal de Persona Física (subconjunto del catálogo completo).
+  const regimenPf = (catalogos?.regimenFiscal ?? []).filter((o) =>
+    (catalogos?.regimenFiscalPf ?? []).includes(o.clave),
+  );
 
   const submit = async () => {
     const rfcNorm = rfc.trim().toUpperCase();
@@ -153,7 +138,7 @@ export default function ReceptorOnboardScreen() {
               </Text>
               <Text className="text-sm text-[#1F2937]">
                 <Text className="font-semibold">Régimen:</Text>{' '}
-                {REGIMENES.find((r) => r.clave === done.regimen)?.label ?? done.regimen}
+                {catalogos?.regimenFiscal.find((o) => o.clave === done.regimen)?.descripcion ?? done.regimen}
               </Text>
             </View>
 
@@ -205,31 +190,12 @@ export default function ReceptorOnboardScreen() {
 
             <View>
               <Text className="mb-1.5 text-sm font-semibold text-[#1F2937]">Régimen fiscal</Text>
-              <View className="gap-2">
-                {REGIMENES.map((r) => {
-                  const selected = regimen === r.clave;
-                  return (
-                    <Pressable
-                      key={r.clave}
-                      onPress={() => setRegimen(r.clave)}
-                      className={`flex-row items-center justify-between rounded-[10px] border px-3 py-2.5 ${
-                        selected ? 'border-[#0B57D0] bg-[#EDF3FC]' : 'border-[#E5E7EB] bg-white'
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-semibold ${
-                          selected ? 'text-[#0B57D0]' : 'text-[#1F2937]'
-                        }`}
-                      >
-                        {r.clave} · {r.label}
-                      </Text>
-                      {selected ? (
-                        <Text className="text-sm font-bold text-[#0B57D0]">✓</Text>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <SearchableSelect
+                options={regimenPf}
+                value={regimen ?? ''}
+                onChange={setRegimen}
+                placeholder="Selecciona el régimen fiscal"
+              />
             </View>
 
             <Pressable
