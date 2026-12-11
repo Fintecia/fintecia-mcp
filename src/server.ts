@@ -8,10 +8,10 @@ import { TelemetryClient, type TelemetryClientConfig } from "./telemetry/client.
 import { SessionStore } from "./auth/session.js";
 import { FileFielStore } from "./fiel/store.js";
 import { startOnboardServer } from "./onboard/server.js";
-import { detectKeychain, fielKeychainKey } from "./keychain/keychain.js";
+import { detectKeychain, fielKeychainKey, type Keychain } from "./keychain/keychain.js";
 import { KeychainFielProvider } from "./sat/keychainFielProvider.js";
 import { KeychainCifradoKey } from "./sat/cifradoKey.js";
-import { cifradoBinarioLazy } from "./sat/cifrado.js";
+import { cifradoBinarioLazy, type CifradoBinario } from "./sat/cifrado.js";
 import { API_BASE_URL, FIREBASE_WEB_CONFIG } from "./auth/firebaseConfig.js";
 import { resolveVersion } from "./version.js";
 
@@ -29,15 +29,31 @@ export interface CreateServerOptions {
 }
 
 /**
- * Fintecia MCP server — local, read-only (+ local e-firma download).
- *
- * Auth is loopback OAuth: `fintecia_login` starts the local onboarding server
- * (127.0.0.1), the user signs in with Google via the Firebase Web SDK, and the
- * tokens land back in the in-process SessionStore. The upload handler reads the
- * ID token from that store.
+ * Estado compartido entre el server HTTP (webapp, 127.0.0.1) y el server MCP
+ * (stdio). Se crea UNA vez por proceso: la webapp escribe la sesión (`/auth`)
+ * y las credenciales (`/fiel`), y las tools MCP leen exactamente esas mismas
+ * instancias (`SessionStore` + `FileFielStore` + `Keychain`). Si cada server
+ * armara las suyas, el login de la webapp no sería visible para el agente.
  */
-export function createServer(options: CreateServerOptions = {}): McpServer {
-  const server = new McpServer({ name: "fintecia-mcp", version: PKG_VERSION });
+export interface Runtime {
+  session: SessionStore;
+  fielStore: FileFielStore;
+  keychain: Keychain;
+  fielProvider: KeychainFielProvider;
+  cifradoBinario: CifradoBinario;
+  telemetry: TelemetryClient;
+  deps: HandlerDeps;
+  handlers: Map<string, ToolHandler>;
+  /** Idempotente: arranca el server HTTP una vez y devuelve su handle+URL. */
+  ensureWebapp: () => Promise<{ server: Server; url: string }>;
+}
+
+/**
+ * Crea el runtime compartido (deps + handlers + telemetry) y el arrancador
+ * idempotente del server HTTP. No crea el McpServer: ese es el trabajo de
+ * `createServer`, que consume este runtime.
+ */
+export function createRuntime(options: CreateServerOptions = {}): Runtime {
   const session = new SessionStore();
   const fielStore = new FileFielStore();
   const keychain = detectKeychain(process.platform);
@@ -48,7 +64,6 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   );
 
   // Telemetry opt-out (product decision, flujo-adquisicion.md §3c): default ON.
-  // `FINTECIA_TELEMETRY=off|0` disables it (anonymous events are never sent).
   const telemetryEnabled =
     process.env.FINTECIA_TELEMETRY !== "off" && process.env.FINTECIA_TELEMETRY !== "0";
 
@@ -56,15 +71,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     baseUrl: API_BASE_URL,
     enabled: telemetryEnabled,
     ...options.telemetry,
-    // Resolved lazily at emit time (after the initialize handshake): the MCP
-    // client's `clientInfo.name` (Claude Desktop / Cursor / OpenCode / ChatGPT
-    // desktop). `getClientVersion()` returns `undefined` when clientInfo is
-    // absent (it is SHOULD, not MUST — spec PR #3002), so this falls back to
-    // "unknown" via normalizeAgent.
-    agent: () => server.server.getClientVersion()?.name,
   });
-
-  let onboard: { server: Server; url: string } | null = null;
 
   const deps: HandlerDeps = {
     fielProvider,
@@ -84,23 +91,72 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   };
   const handlers = createHandlers(deps);
 
-  // Auto-descarga local opt-in (mcp #21): off por defecto. Cuando está activa,
-  // pre-fetchea los CFDI en segundo plano para que el agente los tenga listos.
+  // Auto-descarga local opt-in (mcp #21): off por defecto.
   startAutoDownloadIfEnabled(deps);
+
+  // Server HTTP idempotente: la primera llamada arranca (doble clic eager o
+  // fintecia_login lazy); las siguientes devuelven el mismo handle.
+  let webappPromise: Promise<{ server: Server; url: string }> | null = null;
+  const ensureWebapp = (): Promise<{ server: Server; url: string }> => {
+    webappPromise ??= startOnboardServer(
+      fielStore,
+      session,
+      undefined,
+      keychain,
+      () => telemetry.emit("fiel_loaded"),
+      cifradoBinario,
+      (rfc) => triggerDownloadForRfc(deps, rfc),
+    );
+    return webappPromise;
+  };
+
+  return {
+    session,
+    fielStore,
+    keychain,
+    fielProvider,
+    cifradoBinario,
+    telemetry,
+    deps,
+    handlers,
+    ensureWebapp,
+  };
+}
+
+/**
+ * Fintecia MCP server — local, read-only (+ local e-firma download).
+ *
+ * Auth is loopback OAuth: the webapp signs in with Google via the Firebase Web
+ * SDK and POSTs the tokens to the loopback server, which stores them in the
+ * SHARED in-process `SessionStore`. The upload handler reads the ID token from
+ * that same store.
+ *
+ * `runtime` (creado por `createRuntime`) trae el estado compartido; por defecto
+ * se crea uno nuevo (back-compat para tests/smoke).
+ */
+export function createServer(options: CreateServerOptions = {}, runtime: Runtime = createRuntime(options)): McpServer {
+  const server = new McpServer({ name: "fintecia-mcp", version: PKG_VERSION });
+
+  // El agente (host MCP) se resuelve del handshake `initialize`; acá se reusa
+  // la instancia de telemetry del runtime compartido, pero el resolver se arma
+  // contra ESTE McpServer. Como el resolver es lazy (emit time), el server HTTP
+  // que arranca antes sigue emitiendo con agent="unknown" hasta que un agente
+  // conecta — correcto.
+  runtime.telemetry.setAgentResolver(() => server.server.getClientVersion()?.name);
 
   const withTelemetry = (name: string, handler: ToolHandler): ToolHandler => {
     return async (input) => {
       const start = Date.now();
       try {
         const result = await handler(input);
-        telemetry.emit("tool_called", {
+        runtime.telemetry.emit("tool_called", {
           tool: name,
           outcome: "success",
           durationMs: Date.now() - start,
         });
         return result;
       } catch (err) {
-        telemetry.emit("tool_called", {
+        runtime.telemetry.emit("tool_called", {
           tool: name,
           outcome: "error",
           durationMs: Date.now() - start,
@@ -111,7 +167,7 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
   };
 
   for (const tool of TOOLS) {
-    const handler = handlers.get(tool.name);
+    const handler = runtime.handlers.get(tool.name);
     if (!handler) continue;
 
     server.registerTool(
@@ -125,13 +181,14 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
     );
   }
 
-  // Auth trigger (loopback). Not part of TOOLS: it is the setup entrypoint,
-  // not a domain tool.
+  // Auth trigger (loopback). No es un tool de dominio: devuelve la URL del
+  // server HTTP (que ya puede estar arrancado eager desde el binario, o se
+  // arranca acá lazy si un agente lo pide primero).
   server.registerTool(
     "fintecia_login",
     {
       description:
-        "Start the local onboarding page (loopback OAuth) so the user can sign " +
+        "Return the local webapp URL (loopback OAuth) so the user can sign " +
         "in with Google and load their e-firma. Call this FIRST — the session " +
         "is required by every authenticated tool. After the user finishes, call " +
         "fintecia_efirmas to discover the registered e-firmas.",
@@ -139,34 +196,22 @@ export function createServer(options: CreateServerOptions = {}): McpServer {
       annotations: { readOnlyHint: true },
     },
     async () => {
-      telemetry.emit("login_started");
-      if (!onboard) {
-        onboard = await startOnboardServer(
-          fielStore,
-          session,
-          undefined,
-          undefined,
-          () => telemetry.emit("fiel_loaded"),
-          deps.cifradoBinario,
-          (rfc) => triggerDownloadForRfc(deps, rfc),
-        );
-      }
+      runtime.telemetry.emit("login_started");
+      const { url } = await runtime.ensureWebapp();
       return {
         content: [
           {
             type: "text",
             text:
               `Abre esta URL en tu navegador para iniciar sesión con Google ` +
-              `y conectar tu e-firma:\n\n${onboard.url}`,
+              `y conectar tu e-firma:\n\n${url}`,
           },
         ],
       };
     },
   );
 
-  // Static field glossary — no auth, no backend round-trip. The agent can
-  // load it during onboarding (in parallel with login + e-firma) to learn
-  // the field semantics of fintecia_financials before it queries data.
+  // Static field glossary — no auth, no backend round-trip.
   server.registerTool(
     "fintecia_glosario",
     {

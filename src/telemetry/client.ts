@@ -77,7 +77,7 @@ export class TelemetryClient {
   private readonly events: TelemetryEvent[] = [];
   private readonly installId = getInstallId();
   private readonly sessionId = randomUUID();
-  private readonly agent: string | (() => string | undefined);
+  private agent: string | (() => string | undefined);
   private readonly enabled: boolean;
   private readonly channel: string | null;
   private flushing = false;
@@ -90,6 +90,16 @@ export class TelemetryClient {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.once(signal, () => void this.flush());
     }
+  }
+
+  /**
+   * Late-binds the agent resolver. `createRuntime` builds the telemetry BEFORE
+   * the `McpServer` exists (the resolver reads `server.getClientVersion()`),
+   * so `createServer` calls this once the server is constructed. Safe to call
+   * at any point before the first emit; emitted events resolve lazily.
+   */
+  setAgentResolver(resolver: () => string | undefined): void {
+    this.agent = resolver;
   }
 
   private resolveAgent(): string {
