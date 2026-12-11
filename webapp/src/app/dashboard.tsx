@@ -29,36 +29,15 @@ function writeStoredRfc(rfc: string): void {
 }
 
 /**
- * Dashboard (home) — hub posterior al onboarding. Muestra un selector de
- * taxpayer (alimentado de las e-firmas locales de la máquina, búsqueda por
- * RFC) y enlaza a cada feature con el RFC activo. Cards en grid de 2 columnas.
+ * Dashboard (home) — hub posterior al onboarding. Top bar con el selector de
+ * taxpayer (esquina superior derecha) y cards en grid de 2 columnas.
  */
 const ACCIONES = [
-  {
-    ruta: '/emitir',
-    titulo: 'Facturar',
-    descripcion: 'Emite una factura (CFDI) en un clic.',
-  },
-  {
-    ruta: '/gastos',
-    titulo: 'Pedir factura',
-    descripcion: 'Registra gastos y sigue el estado de cada proveedor.',
-  },
-  {
-    ruta: '/clients',
-    titulo: 'Clientes',
-    descripcion: 'Tu catálogo de receptores.',
-  },
-  {
-    ruta: '/deducciones',
-    titulo: 'Deducciones',
-    descripcion: 'Tu proyección anual de deducciones (Art. 151).',
-  },
-  {
-    ruta: '/reminders',
-    titulo: 'Recordatorios',
-    descripcion: 'Cortes y cierres del ejercicio pendientes.',
-  },
+  { ruta: '/emitir', titulo: 'Facturar', descripcion: 'Emite una factura (CFDI) en un clic.' },
+  { ruta: '/gastos', titulo: 'Pedir factura', descripcion: 'Registra gastos y sigue el estado de cada proveedor.' },
+  { ruta: '/clients', titulo: 'Clientes', descripcion: 'Tu catálogo de receptores.' },
+  { ruta: '/deducciones', titulo: 'Deducciones', descripcion: 'Tu proyección anual de deducciones (Art. 151).' },
+  { ruta: '/reminders', titulo: 'Recordatorios', descripcion: 'Cortes y cierres del ejercicio pendientes.' },
 ] as const;
 
 export default function DashboardScreen() {
@@ -77,7 +56,6 @@ export default function DashboardScreen() {
         const list = body.efirmas ?? [];
         if (cancelled) return;
         setEfirmas(list);
-        // Si el RFC activo ya no existe entre las e-firmas, cae al primero (default).
         setActiveRfc((current) => {
           if (current && list.some((e) => e.rfc === current)) return current;
           return list[0]?.rfc ?? '';
@@ -102,25 +80,31 @@ export default function DashboardScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background">
+      {/* Top bar: logo + selector de taxpayer (esquina superior derecha) */}
+      <View className="border-b border-border bg-card">
+        <View className="mx-auto w-full max-w-5xl flex-row items-center justify-between px-6 py-3">
+          <View className="flex-row items-center gap-3">
+            <View className="h-8 w-8 items-center justify-center rounded-lg bg-primary">
+              <Text className="text-base font-bold text-primary-foreground">F</Text>
+            </View>
+            <Text className="text-lg font-semibold text-foreground">Fintecia</Text>
+          </View>
+          <View className="w-64">
+            <Combobox
+              options={rfcOptions}
+              value={activeRfc}
+              onValueChange={setActiveRfc}
+              placeholder="Selecciona el RFC"
+              searchPlaceholder="Buscar RFC..."
+              triggerClassName="min-h-10"
+            />
+          </View>
+        </View>
+      </View>
+
+      {/* Acciones en grid de 2 columnas (cards cuadradas) */}
       <View className="mx-auto w-full max-w-5xl px-6 py-8">
-        <View className="mb-3 h-10 w-10 items-center justify-center rounded-xl bg-primary">
-          <Text className="text-lg font-bold text-primary-foreground">F</Text>
-        </View>
-        <Text variant="h3">Fintecia</Text>
-
-        {/* Selector de taxpayer (e-firmas locales) */}
-        <View className="mt-4">
-          <Combobox
-            options={rfcOptions}
-            value={activeRfc}
-            onValueChange={setActiveRfc}
-            placeholder="Selecciona el RFC"
-            searchPlaceholder="Buscar RFC..."
-          />
-        </View>
-
-        {/* Acciones en grid de 2 columnas (cards cuadradas) */}
-        <View className="-mx-1.5 mt-6 flex-row flex-wrap">
+        <View className="-mx-1.5 flex-row flex-wrap">
           {ACCIONES.map((a) => (
             <View key={a.ruta} className="w-1/2 p-1.5">
               <Pressable

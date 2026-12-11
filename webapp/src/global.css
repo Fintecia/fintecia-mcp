@@ -5,8 +5,8 @@
 @import "nativewind/theme";
 
 @theme {
-  /* AniUI theme tokens (default neutral preset) */
-  --color-background: hsl(0 0% 100%);
+  /* AniUI theme tokens (default neutral preset, fondo gris claro como la app) */
+  --color-background: hsl(220 33% 98%);
   --color-foreground: hsl(240 10% 3.9%);
   --color-card: hsl(0 0% 100%);
   --color-card-foreground: hsl(240 10% 3.9%);

@@ -594,6 +594,22 @@ export function startOnboardServer(
           return;
         }
 
+        if (req.method === "POST" && req.url === "/api/catalogos/search") {
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/catalogos/search`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
         // Proxy del resumen anual de deducciones (premium) al backend. La webapp
         // le pega acá (same-origin) y el MCP reenvía con el ID token.
         if (req.method === "POST" && req.url === "/api/deducciones-anual") {
