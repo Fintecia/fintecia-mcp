@@ -6,14 +6,8 @@ import { Text } from '@/components/ui/text';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { useFinancials } from '@/lib/financials';
 import { useNotifications } from '@/lib/notifications';
+import { useProfileList } from '@/lib/profile';
 import { formatMxn, moneyAmount } from '@/lib/money';
-
-interface EfirmaItem {
-  rfc: string;
-  razonSocial: string | null;
-  validTo: string | null;
-  hasPassword: boolean;
-}
 
 const STORAGE_KEY = 'fintecia:activeTaxpayerRfc';
 
@@ -54,39 +48,22 @@ export default function DashboardScreen() {
   const { rfc } = useLocalSearchParams<{ rfc?: string }>();
 
   const [activeRfc, setActiveRfc] = useState<string>(readStoredRfc() ?? rfc ?? '');
-  const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
-  const { data: financials, loading: finLoading } = useFinancials(activeRfc);
+  // Taxpayers VINCULADOS del backend (no e-firmas locales): gastos, clientes,
+  // deducciones y financieros son recursos del backend keyed por taxpayer. Una
+  // e-firma local sin vincular no es un taxpayer consultable.
+  const { taxpayers } = useProfileList();
+  // RFC efectivo: el seleccionado si sigue vigente; si no, el primer taxpayer.
+  const effectiveRfc = activeRfc && taxpayers.some((t) => t.rfc === activeRfc) ? activeRfc : taxpayers[0]?.rfc ?? '';
+  const { data: financials, loading: finLoading } = useFinancials(effectiveRfc);
   const { data: notifications } = useNotifications();
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/efirmas');
-        const body = (await res.json()) as { efirmas?: EfirmaItem[] };
-        const list = body.efirmas ?? [];
-        if (cancelled) return;
-        setEfirmas(list);
-        setActiveRfc((current) => {
-          if (current && list.some((e) => e.rfc === current)) return current;
-          return list[0]?.rfc ?? '';
-        });
-      } catch {
-        // selector vacío: se muestra solo el RFC activo
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (effectiveRfc) writeStoredRfc(effectiveRfc);
+  }, [effectiveRfc]);
 
-  useEffect(() => {
-    if (activeRfc) writeStoredRfc(activeRfc);
-  }, [activeRfc]);
-
-  const rfcOptions = efirmas.map((e) => ({
-    value: e.rfc,
-    label: e.razonSocial ? `${e.razonSocial} · ${e.rfc}` : e.hasPassword ? e.rfc : `${e.rfc} · sin contraseña`,
+  const rfcOptions = taxpayers.map((t) => ({
+    value: t.rfc ?? '',
+    label: t.razonSocial ? `${t.razonSocial} · ${t.rfc}` : (t.rfc ?? ''),
   }));
 
   const balances = financials?.balances;
@@ -119,11 +96,12 @@ export default function DashboardScreen() {
             <View className="w-64">
               <Combobox
                 options={rfcOptions}
-                value={activeRfc}
+                value={effectiveRfc}
                 onValueChange={setActiveRfc}
                 placeholder="Selecciona el RFC"
                 searchPlaceholder="Buscar RFC..."
                 triggerClassName="min-h-10"
+                mode="popup"
               />
             </View>
             <Pressable
@@ -200,7 +178,7 @@ export default function DashboardScreen() {
           {ACCIONES.map((a) => (
             <View key={a.ruta} className="w-1/2 p-1.5">
               <Pressable
-                onPress={() => router.push({ pathname: a.ruta, params: { rfc: activeRfc } })}
+                onPress={() => router.push({ pathname: a.ruta, params: { rfc: effectiveRfc } })}
                 className="h-full"
                 accessibilityRole="button"
               >

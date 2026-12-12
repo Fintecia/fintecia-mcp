@@ -21,13 +21,38 @@ export interface CfdiEntry {
   tipo: string;
 }
 
+/** CFDI parseado (subconjunto de campos para el detalle, sin secretos). */
+export interface CfdiDetailData {
+  version: string;
+  serie: string | null;
+  folio: string | null;
+  fecha: string;
+  formaPago: string | null;
+  subtotal: number;
+  moneda: string;
+  total: number;
+  tipoDeComprobante: string;
+  metodoPago: string | null;
+  lugarExpedicion: string | null;
+  emisorRfc: string;
+  emisorNombre: string | null;
+  emisorRegimenFiscal: string;
+  receptorRfc: string;
+  receptorNombre: string | null;
+  receptorRegimenFiscalReceptor: string | null;
+  receptorUsoCFDI: string | null;
+  uuid: string;
+  fechaTimbrado: string;
+  estatus: "vigente" | "cancelado";
+}
+
 export interface CfdiListState {
   cfdis: CfdiEntry[];
   loading: boolean;
   error: string | null;
 }
 
-export function useCfdiList(query?: string): CfdiListState {
+export function useCfdiList(query?: string, rfc?: string | null): CfdiListState {
   const [state, setState] = useState<CfdiListState>({
     cfdis: [],
     loading: true,
@@ -41,7 +66,7 @@ export function useCfdiList(query?: string): CfdiListState {
         const res = await fetch("/api/cfdi", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query: query ?? "", limit: 200 }),
+          body: JSON.stringify({ query: query ?? "", limit: 200, rfc: rfc ?? "" }),
         });
         if (!res.ok) throw new Error(`cfdi falló: ${res.status}`);
         const data = (await res.json()) as { cfdis?: CfdiEntry[] };
@@ -53,7 +78,7 @@ export function useCfdiList(query?: string): CfdiListState {
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [query, rfc]);
 
   return state;
 }
@@ -61,6 +86,7 @@ export function useCfdiList(query?: string): CfdiListState {
 export interface CfdiDetailState {
   entry: CfdiEntry | null;
   xml: string | null;
+  data: CfdiDetailData | null;
   loading: boolean;
   error: string | null;
 }
@@ -69,6 +95,7 @@ export function useCfdiDetail(uuid: string | null | undefined): CfdiDetailState 
   const [state, setState] = useState<CfdiDetailState>({
     entry: null,
     xml: null,
+    data: null,
     loading: !!(uuid ?? "").trim(),
     error: null,
   });
@@ -85,11 +112,18 @@ export function useCfdiDetail(uuid: string | null | undefined): CfdiDetailState 
           body: JSON.stringify({ uuid: target }),
         });
         if (!res.ok) throw new Error(`cfdi detail falló: ${res.status}`);
-        const data = (await res.json()) as { entry?: CfdiEntry; xml?: string };
+        const data = (await res.json()) as { entry?: CfdiEntry; xml?: string; data?: CfdiDetailData };
         if (!cancelled)
-          setState({ entry: data.entry ?? null, xml: data.xml ?? null, loading: false, error: null });
+          setState({
+            entry: data.entry ?? null,
+            xml: data.xml ?? null,
+            data: data.data ?? null,
+            loading: false,
+            error: null,
+          });
       } catch (err) {
-        if (!cancelled) setState({ entry: null, xml: null, loading: false, error: String(err) });
+        if (!cancelled)
+          setState({ entry: null, xml: null, data: null, loading: false, error: String(err) });
       }
     })();
     return () => {

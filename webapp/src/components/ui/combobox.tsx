@@ -157,7 +157,7 @@ export function Combobox({
   };
 
   return (
-    <View className={cn("", className)} {...props}>
+    <View className={cn(mode === "popup" && "relative", className)} {...props}>
       {/* Trigger */}
       <Pressable
         className={cn(
@@ -224,9 +224,15 @@ export function Combobox({
         </ScrollView>
       )}
 
-      {/* Dropdown inline */}
+      {/* Dropdown. `popup` → overlay absoluto que flota sobre el contenido (no
+          empuja ni estira el layout); `select` → inline debajo del trigger. */}
       {open ? (
-        <View className="mt-1 overflow-hidden rounded-md border border-input bg-card">
+        <View
+          className={cn(
+            "overflow-hidden rounded-md border border-input bg-card",
+            mode === "popup" ? "absolute left-0 right-0 top-full z-50 mt-1 shadow-lg" : "mt-1"
+          )}
+        >
           <TextInput
             className="min-h-10 border-b border-input bg-background px-3 text-foreground text-base"
             placeholder={searchPlaceholder}

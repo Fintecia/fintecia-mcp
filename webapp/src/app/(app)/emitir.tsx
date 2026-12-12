@@ -11,7 +11,7 @@ import { Price } from '@/components/ui/price';
 import { ConceptoSearch } from '@/components/ConceptoSearch';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { useProfile } from '@/lib/profile';
-import { esMontoPositivo } from '../lib/validar-factura';
+import { esMontoPositivo } from '@/lib/validar-factura';
 
 interface Client {
   id: string;

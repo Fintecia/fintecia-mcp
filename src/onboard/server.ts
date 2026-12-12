@@ -19,6 +19,7 @@ import {
   defaultIndexFile,
 } from "../fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
+import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
 import { readAutoDownloadConfig } from "../sat/autoDownload.js";
 import { buildNotifications } from "./notifications.js";
@@ -939,16 +940,26 @@ export function startOnboardServer(
             return;
           }
           try {
-            const { query = "", limit = 100 } = JSON.parse(await readBody(req)) as {
+            const { query = "", limit = 100, rfc } = JSON.parse(await readBody(req)) as {
               query?: string;
               limit?: number;
+              rfc?: string;
             };
             const index = new CfdiIndexStore({
               downloadsDir: defaultDownloadsDir(),
               indexFile: defaultIndexFile(),
               cifrado,
             });
-            const entries = await index.entries();
+            let entries = await index.entries();
+            // Filtrar por el RFC activo (emisor o receptor): sin él, el listado
+            // mezclaría los CFDI de TODOS los contribuyentes descargados en la
+            // máquina (issue: el selector mostraba facturas del RFC equivocado).
+            const activeRfc = (rfc ?? "").trim().toUpperCase();
+            if (activeRfc) {
+              entries = entries.filter(
+                (e) => e.emisorRfc.toUpperCase() === activeRfc || e.receptorRfc.toUpperCase() === activeRfc,
+              );
+            }
             const results = searchEntries(entries, query, limit);
             send(200, { count: results.length, cfdis: results });
           } catch (err) {
@@ -981,7 +992,16 @@ export function startOnboardServer(
               return;
             }
             const xml = await readCfdiXml(defaultDownloadsDir(), entry, cifrado);
-            send(200, { entry, xml });
+            // Parsear el CFDI para exponer los campos/valores al detalle (no
+            // solo XML crudo). Si el parseo falla, se devuelve el XML crudo y
+            // el detalle degrada a texto.
+            let data: unknown = null;
+            try {
+              data = parseCfdiXml(xml);
+            } catch {
+              data = null;
+            }
+            send(200, { entry, xml, data });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }

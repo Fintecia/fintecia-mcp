@@ -25,6 +25,44 @@ export interface ProfileState {
   error: string | null;
 }
 
+export interface ProfileListState {
+  taxpayers: TaxpayerProfile[];
+  loading: boolean;
+  error: string | null;
+}
+
+/** Lista los taxpayers vinculados del backend (selector de la top bar). */
+export function useProfileList(): ProfileListState {
+  const [state, setState] = useState<ProfileListState>({
+    taxpayers: [],
+    loading: true,
+    error: null,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/profile", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) throw new Error(`profile falló: ${res.status}`);
+        const data = (await res.json()) as { taxpayers?: TaxpayerProfile[] };
+        if (!cancelled) setState({ taxpayers: data.taxpayers ?? [], loading: false, error: null });
+      } catch (err) {
+        if (!cancelled) setState({ taxpayers: [], loading: false, error: String(err) });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return state;
+}
+
 /** Busca el taxpayer cuyo RFC coincide con `rfc` (null si no está vinculado). */
 export function useProfile(rfc: string | null | undefined): ProfileState {
   const [state, setState] = useState<ProfileState>({
