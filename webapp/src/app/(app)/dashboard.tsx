@@ -8,24 +8,7 @@ import { useFinancials } from '@/lib/financials';
 import { useNotifications } from '@/lib/notifications';
 import { useProfileList } from '@/lib/profile';
 import { formatMxn, moneyAmount } from '@/lib/money';
-
-const STORAGE_KEY = 'fintecia:activeTaxpayerRfc';
-
-function readStoredRfc(): string | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredRfc(rfc: string): void {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, rfc);
-  } catch {
-    // almacenamiento no disponible
-  }
-}
+import { readStoredRfc, writeStoredRfc } from '@/lib/active-rfc';
 
 /**
  * Dashboard (home) — hub posterior al onboarding. Top bar con selector de

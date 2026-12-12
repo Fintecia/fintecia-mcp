@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useProfile } from '@/lib/profile';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { resolveActiveRfc } from '@/lib/active-rfc';
 
 /**
  * Configuración del taxpayer activo (S1/S3) — edita razón social, C.P. y
@@ -18,10 +19,11 @@ import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 export default function ConfiguracionScreen() {
   const router = useRouter();
   const { rfc: rfcParam } = useLocalSearchParams<{ rfc?: string }>();
+  const rfcResolved = resolveActiveRfc(rfcParam);
   const { catalogos } = useCatalogos();
-  const { profile } = useProfile(rfcParam ?? '');
+  const { profile } = useProfile(rfcResolved);
 
-  const [rfc, setRfc] = useState(rfcParam ?? '');
+  const [rfc, setRfc] = useState(rfcResolved);
   const [razonSocial, setRazonSocial] = useState('');
   const [codigoPostal, setCodigoPostal] = useState('');
   const [regimenes, setRegimenes] = useState<string[]>([]);

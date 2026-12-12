@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { resolveActiveRfc } from '@/lib/active-rfc';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,7 +34,8 @@ const money = (n: number) => `$ ${n.toFixed(2)}`;
  * (same-origin, el MCP reenvía al backend `POST /api/v1/mcp/gastos`).
  */
 export default function GastosScreen() {
-  const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const { rfc: rfcParam } = useLocalSearchParams<{ rfc: string }>();
+  const rfc = resolveActiveRfc(rfcParam);
   const router = useRouter();
   const [gastos, setGastos] = useState<Gasto[]>([]);
   const [loading, setLoading] = useState(true);

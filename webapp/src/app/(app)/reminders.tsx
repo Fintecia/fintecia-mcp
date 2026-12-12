@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { resolveActiveRfc } from '@/lib/active-rfc';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Text } from '@/components/ui/text';
 
@@ -24,7 +25,8 @@ const LABEL: Record<Reminder['type'], string> = {
  * el MCP reenvía al backend `POST /api/v1/mcp/reminders`).
  */
 export default function RemindersScreen() {
-  const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const { rfc: rfcParam } = useLocalSearchParams<{ rfc: string }>();
+  const rfc = resolveActiveRfc(rfcParam);
   const router = useRouter();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
