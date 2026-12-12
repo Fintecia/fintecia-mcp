@@ -34,6 +34,11 @@ export interface ComboboxProps extends React.ComponentPropsWithoutRef<typeof Vie
   autoHighlight?: boolean;
   mode?: "select" | "popup";
   triggerClassName?: string;
+  /**
+   * Acción fija al final del dropdown (p.ej. "Agregar contribuyente" del
+   * selector de taxpayer). Se renderiza debajo de la lista, siempre visible.
+   */
+  footer?: React.ReactNode;
 }
 
 /** Inline chip para multi-select. */
@@ -79,6 +84,7 @@ export function Combobox({
   autoHighlight = false,
   mode = "select",
   triggerClassName,
+  footer,
   ...props
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
@@ -296,6 +302,9 @@ export function Combobox({
               })
             )}
           </ScrollView>
+          {footer ? (
+            <View className="border-t border-input">{footer}</View>
+          ) : null}
         </View>
       ) : null}
     </View>

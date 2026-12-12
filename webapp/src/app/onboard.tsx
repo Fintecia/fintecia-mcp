@@ -4,7 +4,7 @@ import { Text } from "@/components/ui/text";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { useCatalogos, toComboboxOptions } from "@/lib/catalogos";
 import { isLocalOrigin } from "@/lib/env";
 import * as DocumentPicker from "expo-document-picker";
@@ -69,10 +69,14 @@ interface EfirmaItem {
  */
 export default function OnboardScreen() {
   const router = useRouter();
+  // `nuevo=1` fuerza el modo de alta (agregar otro contribuyente) aunque ya
+  // existan e-firmas: salta el redirect al dashboard y va directo al CTA.
+  const { nuevo } = useLocalSearchParams<{ nuevo?: string }>();
+  const forceAdd = nuevo === '1';
   const { catalogos } = useCatalogos();
 
   const [step, setStep] = useState<'intro' | 'fiel' | 'perfil' | 'csd'>('intro');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!forceAdd);
 
   // e-firma (FIEL)
   const [cerB64, setCerB64] = useState<string | null>(null);
@@ -98,8 +102,9 @@ export default function OnboardScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
 
-  // Arranque: si ya hay e-firmas, ir directo al dashboard (no mostrar la lista).
+  // Arranque: si ya hay e-firmas y NO es alta forzada, ir directo al dashboard.
   useEffect(() => {
+    if (forceAdd) return;
     let cancelled = false;
     (async () => {
       try {
@@ -119,7 +124,7 @@ export default function OnboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, forceAdd]);
 
   const pickFile = async (kind: 'cer' | 'key', csd: boolean) => {
     try {

@@ -49,6 +49,20 @@ export default function DashboardScreen() {
     label: t.razonSocial ? `${t.razonSocial} · ${t.rfc}` : (t.rfc ?? ''),
   }));
 
+  // Footer del selector: "Agregar contribuyente" (mismo patrón que el
+  // TaxpayerSwitcher de Flutter, que cerraba el dropdown con un ítem "Crear").
+  const addTaxpayerFooter = (
+    <Pressable
+      onPress={() => router.push({ pathname: '/onboard', params: { nuevo: '1' } })}
+      className="flex-row items-center gap-2 px-4 py-3"
+      accessibilityRole="button"
+      accessibilityLabel="Agregar contribuyente"
+    >
+      <Text className="text-base font-semibold text-primary">＋</Text>
+      <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
+    </Pressable>
+  );
+
   const balances = financials?.balances;
   const assets = moneyAmount(balances?.assets);
   const liabilities = moneyAmount(balances?.liabilities);
@@ -66,27 +80,37 @@ export default function DashboardScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background">
-      {/* Top bar: logo + selector de taxpayer + campanita */}
+      {/* Top bar: selector de taxpayer + campanita (el logo Fintecia vive en el
+          rail lateral; no se duplica acá). */}
       <View className="border-b border-border bg-card">
-        <View className="mx-auto w-full max-w-5xl flex-row items-center justify-between px-6 py-3">
+        <View className="mx-auto w-full max-w-5xl flex-row items-center justify-end px-6 py-3">
           <View className="flex-row items-center gap-3">
-            <View className="h-8 w-8 items-center justify-center rounded-lg bg-primary">
-              <Text className="text-base font-bold text-primary-foreground">F</Text>
-            </View>
-            <Text className="text-lg font-semibold text-foreground">Fintecia</Text>
-          </View>
-          <View className="flex-row items-center gap-3">
-            <View className="w-64">
-              <Combobox
-                options={rfcOptions}
-                value={effectiveRfc}
-                onValueChange={setActiveRfc}
-                placeholder="Selecciona el RFC"
-                searchPlaceholder="Buscar RFC..."
-                triggerClassName="min-h-10"
-                mode="popup"
-              />
-            </View>
+            {taxpayers.length > 0 ? (
+              <View className="w-64">
+                <Combobox
+                  options={rfcOptions}
+                  value={effectiveRfc}
+                  onValueChange={setActiveRfc}
+                  placeholder="Selecciona el RFC"
+                  searchPlaceholder="Buscar RFC..."
+                  triggerClassName="min-h-10"
+                  mode="popup"
+                  footer={addTaxpayerFooter}
+                />
+              </View>
+            ) : (
+              // Sin taxpayers: botón + directo al alta (como Flutter
+              // TaxpayerSwitcher con `taxpayers.isEmpty`).
+              <Pressable
+                onPress={() => router.push({ pathname: '/onboard', params: { nuevo: '1' } })}
+                className="min-h-10 flex-row items-center gap-2 rounded-md border border-border bg-background px-3"
+                accessibilityRole="button"
+                accessibilityLabel="Agregar contribuyente"
+              >
+                <Text className="text-base font-semibold text-primary">＋</Text>
+                <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={() => router.push('/notificaciones')}
               accessibilityRole="button"
