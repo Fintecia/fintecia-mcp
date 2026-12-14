@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { resolveActiveRfc } from '@/lib/active-rfc';
@@ -103,7 +104,7 @@ export default function EmitirScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/clients', {
+        const res = await fetchApi('/api/clients', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
@@ -173,7 +174,7 @@ export default function EmitirScreen() {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch('/api/emitir', {
+      const res = await fetchApi('/api/emitir', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

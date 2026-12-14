@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { ScrollView, View, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
@@ -55,7 +56,7 @@ export default function ConfiguracionScreen() {
     setError(null);
     setSaved(false);
     try {
-      const res = await fetch('/api/taxpayer-link', {
+      const res = await fetchApi('/api/taxpayer-link', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ rfc, razonSocial, codigoPostal, regimenesFiscales: regimenes }),

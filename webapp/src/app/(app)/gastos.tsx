@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { resolveActiveRfc } from '@/lib/active-rfc';
@@ -46,7 +47,7 @@ export default function GastosScreen() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/gastos', {
+      const res = await fetchApi('/api/gastos', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
@@ -83,7 +84,7 @@ export default function GastosScreen() {
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch('/api/gastos', {
+      const res = await fetchApi('/api/gastos', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -109,7 +110,7 @@ export default function GastosScreen() {
     setMutatingId(gastoId);
     setError(null);
     try {
-      const res = await fetch('/api/gastos', {
+      const res = await fetchApi('/api/gastos', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taxpayerRfc: rfc, action, gastoId }),

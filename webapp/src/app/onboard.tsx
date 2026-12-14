@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fetchApi } from "@/lib/api";
 import { View, Pressable, ActivityIndicator, ScrollView } from "react-native";
 import { Text } from "@/components/ui/text";
 import { Input } from "@/components/ui/input";
@@ -117,7 +118,7 @@ export default function OnboardScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/profile', {
+        const res = await fetchApi('/api/profile', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({}),
@@ -148,7 +149,7 @@ export default function OnboardScreen() {
     (async () => {
       setEfirmasLoading(true);
       try {
-        const res = await fetch('/efirmas');
+        const res = await fetchApi('/efirmas');
         const body = (await res.json()) as { efirmas?: EfirmaItem[] };
         if (!cancelled) setEfirmas(body.efirmas ?? []);
       } catch {
@@ -201,7 +202,7 @@ export default function OnboardScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/fiel', {
+      const res = await fetchApi('/fiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ cerB64, keyB64, password, tipo: 'fiel' }),
@@ -227,7 +228,7 @@ export default function OnboardScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/api/taxpayer-link', {
+      const res = await fetchApi('/api/taxpayer-link', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -257,7 +258,7 @@ export default function OnboardScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/fiel', {
+      const res = await fetchApi('/fiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd' }),

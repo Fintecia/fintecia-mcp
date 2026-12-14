@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { resolveActiveRfc } from '@/lib/active-rfc';
@@ -34,7 +35,7 @@ export default function RemindersScreen() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/reminders', {
+      const res = await fetchApi('/api/reminders', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),

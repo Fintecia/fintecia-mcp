@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, ScrollView } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { resolveActiveRfc } from '@/lib/active-rfc';
@@ -52,7 +53,7 @@ export default function DeduccionesScreen() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/deducciones-anual', {
+      const res = await fetchApi('/api/deducciones-anual', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ taxpayerRfc: rfcNorm }),

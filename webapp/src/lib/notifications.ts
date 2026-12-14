@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { fetchApi } from "./api";
 
 export interface CredentialNotification {
   rfc: string;
@@ -39,7 +40,7 @@ export function useNotifications(): NotificationsState {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/notifications");
+        const res = await fetchApi("/api/notifications");
         if (!res.ok) throw new Error(`notifications falló: ${res.status}`);
         const data = (await res.json()) as NotificationsResult;
         if (!cancelled) setState({ data, loading: false, error: null });

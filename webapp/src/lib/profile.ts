@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { fetchApi } from "./api";
 
 export interface TaxpayerProfile {
   taxpayerId: string;
@@ -43,7 +44,7 @@ export function useProfileList(): ProfileListState {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/profile", {
+        const res = await fetchApi("/api/profile", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({}),
@@ -77,7 +78,7 @@ export function useProfile(rfc: string | null | undefined): ProfileState {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/profile", {
+        const res = await fetchApi("/api/profile", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({}),

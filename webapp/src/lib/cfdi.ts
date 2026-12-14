@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { fetchApi } from "./api";
 
 export interface CfdiEntry {
   uuid: string;
@@ -63,7 +64,7 @@ export function useCfdiList(query?: string, rfc?: string | null): CfdiListState 
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/cfdi", {
+        const res = await fetchApi("/api/cfdi", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ query: query ?? "", limit: 200, rfc: rfc ?? "" }),
@@ -106,7 +107,7 @@ export function useCfdiDetail(uuid: string | null | undefined): CfdiDetailState 
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/cfdi-detail", {
+        const res = await fetchApi("/api/cfdi-detail", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ uuid: target }),

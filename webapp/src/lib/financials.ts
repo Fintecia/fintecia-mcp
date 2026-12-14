@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { fetchApi } from "./api";
 import type { Money } from "./money";
 
 export interface Financials {
@@ -54,7 +55,7 @@ export function useFinancials(rfc: string | null | undefined): FinancialsState {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/financials", {
+        const res = await fetchApi("/api/financials", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ taxpayerRfc: target }),
