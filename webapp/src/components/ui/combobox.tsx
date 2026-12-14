@@ -163,7 +163,10 @@ export function Combobox({
   };
 
   return (
-    <View className={cn(mode === "popup" && "relative", className)} {...props}>
+    <View
+      className={cn(mode === "popup" && "relative z-50", className)}
+      {...props}
+    >
       {/* Trigger */}
       <Pressable
         className={cn(

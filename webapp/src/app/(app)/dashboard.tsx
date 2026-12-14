@@ -111,18 +111,6 @@ export default function DashboardScreen() {
                 <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
               </Pressable>
             )}
-            {/* "+" siempre visible (no solo en el dropdown): alta de otro
-                contribuyente, sin abrir el selector. */}
-            {taxpayers.length > 0 ? (
-              <Pressable
-                onPress={() => router.push({ pathname: '/onboard', params: { nuevo: '1' } })}
-                accessibilityRole="button"
-                accessibilityLabel="Agregar contribuyente"
-                className="min-h-10 min-w-10 items-center justify-center rounded-md border border-border bg-background px-2"
-              >
-                <Text className="text-base font-semibold text-primary">＋</Text>
-              </Pressable>
-            ) : null}
             <Pressable
               onPress={() => router.push('/notificaciones')}
               accessibilityRole="button"
