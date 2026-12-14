@@ -176,4 +176,14 @@ MIT
 
 ## Desarrollo
 
+### Entorno local (emuladores)
+
+Para desarrollar/probar contra los emuladores de Firebase, el MCP necesita apuntar al backend local en vez de producción. Eso se configura con un `.env`:
+
+```bash
+cp .env.example .env   # FINTECIA_ENV=local
+```
+
+Sin `.env`, `FINTECIA_ENV` queda indefinido y el MCP proxea a producción, con lo que los endpoints del backend fallan silenciosamente. El script `dev` carga `.env` vía `tsx --env-file-if-exists=.env`; la variable clave es `FINTECIA_ENV=local` (→ `http://127.0.0.1:5000`). Ver `.env.example` para el resto de variables (overrides de URL, telemetría, OTA, no-browser).
+
 Los hooks de delivery se instalan con `npm run hooks:install` (`core.hooksPath` → `.githooks/`): `commit-msg` exige Conventional Commits sin atribución a IA y `pre-push` rechaza el push directo a `main`. Tests: `npm run hooks:test`.
