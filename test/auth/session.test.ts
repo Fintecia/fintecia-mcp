@@ -1,8 +1,10 @@
 import {
   SessionStore,
+  SESSION_KEY,
   isIdTokenExpired,
   refreshIdToken,
 } from "../../src/auth/session.js";
+import type { Keychain } from "../../src/keychain/keychain.js";
 
 /** Minimal fake JWT with the given `exp` (Unix seconds). */
 function makeJwt(exp: number): string {
@@ -93,5 +95,61 @@ describe("SessionStore.getFreshIdToken", () => {
     );
     store.set({ idToken: makeJwt(anHourAgo()), refreshToken: "old-ref" });
     expect(await store.getFreshIdToken("key")).toBeNull();
+  });
+});
+
+describe("SessionStore.persist/load", () => {
+  /** Keychain in-memory (Map) para probar persistencia sin el SO keyring. */
+  function memoryKeychain(): Keychain {
+    const data = new Map<string, string>();
+    return {
+      async set(key: string, secret: string): Promise<void> {
+        data.set(key, secret);
+      },
+      async get(key: string): Promise<string | null> {
+        return data.get(key) ?? null;
+      },
+      async delete(key: string): Promise<void> {
+        data.delete(key);
+      },
+    };
+  }
+
+  test("persist + load restaura la sesión en una instancia nueva", async () => {
+    const keychain = memoryKeychain();
+    const store = new SessionStore();
+    store.set({ idToken: "id", refreshToken: "ref" });
+    await store.persist(keychain);
+
+    // Nueva instancia = simula reinicio del MCP.
+    const reloaded = new SessionStore();
+    await reloaded.load(keychain);
+    expect(reloaded.get()).toEqual({ idToken: "id", refreshToken: "ref" });
+  });
+
+  test("load sin sesión persistida deja la sesión null", async () => {
+    const reloaded = new SessionStore();
+    await reloaded.load(memoryKeychain());
+    expect(reloaded.get()).toBeNull();
+  });
+
+  test("load ignora datos corruptos", async () => {
+    const keychain = memoryKeychain();
+    await keychain.set(SESSION_KEY, "not-json");
+    const store = new SessionStore();
+    await store.load(keychain);
+    expect(store.get()).toBeNull();
+  });
+
+  test("clearPersisted borra la sesión persistida", async () => {
+    const keychain = memoryKeychain();
+    const store = new SessionStore();
+    store.set({ idToken: "id", refreshToken: "ref" });
+    await store.persist(keychain);
+    await store.clearPersisted(keychain);
+
+    const reloaded = new SessionStore();
+    await reloaded.load(keychain);
+    expect(reloaded.get()).toBeNull();
   });
 });
