@@ -44,13 +44,6 @@ function PasswordField({ value, onChange, placeholder }: { value: string; onChan
   );
 }
 
-interface EfirmaItem {
-  rfc: string;
-  razonSocial: string | null;
-  validTo: string | null;
-  hasPassword: boolean;
-}
-
 /**
  * Onboarding fusionado (S1) — una sola identidad fiscal: e-firma (FIEL,
  * obligatoria) → perfil fiscal (C.P. + régimen(es)) → CSD (opcional).
@@ -102,18 +95,28 @@ export default function OnboardScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
 
-  // Arranque: si ya hay e-firmas y NO es alta forzada, ir directo al dashboard.
+  // Arranque: si ya hay taxpayers VINCULADOS (backend) y NO es alta forzada,
+  // ir directo al dashboard. Antes usaba /efirmas (keychain), que confundía una
+  // e-firma local (credencial) con un taxpayer vinculado: en un backend limpio
+  // (emulador) había e-firma pero no taxpayer → la URL quedaba con un RFC
+  // huérfano. La membresía real sale de /api/profile (createdBy/memberIds).
   useEffect(() => {
     if (forceAdd) return;
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/efirmas');
-        const body = (await res.json()) as { efirmas?: EfirmaItem[] };
-        const list = body.efirmas ?? [];
+        const res = await fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) throw new Error(`profile ${res.status}`);
+        const body = (await res.json()) as { taxpayers?: { rfc?: string | null }[] };
+        const list = body.taxpayers ?? [];
         if (cancelled) return;
-        if (list.length > 0) {
-          router.replace({ pathname: '/dashboard', params: { rfc: list[0].rfc } });
+        const firstRfc = list.find((t) => t.rfc)?.rfc ?? null;
+        if (firstRfc) {
+          router.replace({ pathname: '/dashboard', params: { rfc: firstRfc } });
         } else {
           setLoading(false);
         }

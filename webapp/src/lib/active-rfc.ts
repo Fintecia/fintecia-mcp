@@ -23,6 +23,15 @@ export function writeStoredRfc(rfc: string): void {
   }
 }
 
+/** Limpia el RFC persistido (cuando no hay taxpayer vinculado, no dejar stale). */
+export function clearStoredRfc(): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // almacenamiento no disponible
+  }
+}
+
 /**
  * Resuelve el RFC activo: el `?rfc=` del param si viene, si no el guardado en
  * localStorage (p.ej. navegación por el rail, que no pasa el param).
