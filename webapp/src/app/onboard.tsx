@@ -44,6 +44,13 @@ function PasswordField({ value, onChange, placeholder }: { value: string; onChan
   );
 }
 
+interface EfirmaItem {
+  rfc: string;
+  razonSocial: string | null;
+  validTo: string | null;
+  hasPassword: boolean;
+}
+
 /**
  * Onboarding fusionado (S1) — una sola identidad fiscal: e-firma (FIEL,
  * obligatoria) → perfil fiscal (C.P. + régimen(es)) → CSD (opcional).
@@ -52,10 +59,11 @@ function PasswordField({ value, onChange, placeholder }: { value: string; onChan
  * La gestión de credenciales vive ahora en `identidad.tsx`.
  *
  * Flujo:
- *  1. Si ya hay e-firmas → redirige al dashboard (el arranque NUNCA muestra la
- *     lista del keychain).
- *  2. Sin e-firma → CTA "Crear mi identidad fiscal".
- *  3. Subir .cer/.key/contraseña → el MCP devuelve RFC + razón social (prellenan).
+ *  1. Si ya hay taxpayers vinculados → redirige al dashboard (membresía, no
+ *     keychain).
+ *  2. Sin taxpayer → CTA "Comenzar".
+ *  3. Elegir una e-firma ya configurada en la máquina (keychain) o subir una
+ *     nueva → el MCP devuelve RFC + razón social (prellenan).
  *  4. Completar C.P. + régimen(es) → POST /api/taxpayer-link.
  *  5. CSD opcional ("¿Vas a facturar?") → subir CSD o saltar.
  *  6. → dashboard.
@@ -95,6 +103,10 @@ export default function OnboardScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
 
+  // E-firmas ya configuradas en el keychain (para reusar, no re-subir).
+  const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
+  const [efirmasLoading, setEfirmasLoading] = useState(false);
+
   // Arranque: si ya hay taxpayers VINCULADOS (backend) y NO es alta forzada,
   // ir directo al dashboard. Antes usaba /efirmas (keychain), que confundía una
   // e-firma local (credencial) con un taxpayer vinculado: en un backend limpio
@@ -128,6 +140,33 @@ export default function OnboardScreen() {
       cancelled = true;
     };
   }, [router, forceAdd]);
+
+  // Carga las e-firmas del keychain al entrar al paso FIEL (para reusarlas).
+  useEffect(() => {
+    if (step !== 'fiel') return;
+    let cancelled = false;
+    (async () => {
+      setEfirmasLoading(true);
+      try {
+        const res = await fetch('/efirmas');
+        const body = (await res.json()) as { efirmas?: EfirmaItem[] };
+        if (!cancelled) setEfirmas(body.efirmas ?? []);
+      } catch {
+        if (!cancelled) setEfirmas([]);
+      } finally {
+        if (!cancelled) setEfirmasLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [step]);
+
+  const pickExistingEfirma = (e: EfirmaItem) => {
+    setRfc(e.rfc);
+    setRazonSocial(e.razonSocial ?? '');
+    setStep('perfil');
+  };
 
   const pickFile = async (kind: 'cer' | 'key', csd: boolean) => {
     try {
@@ -272,10 +311,40 @@ export default function OnboardScreen() {
         {step === 'fiel' ? (
           <View className="gap-4">
             <Text variant="h3">Conecta tu e-firma</Text>
-            <Text variant="muted" className="leading-relaxed">
-              Sube tu certificado (.cer) y llave privada (.key). Extraemos tu RFC y razón social
-              automáticamente.
-            </Text>
+
+            {efirmasLoading ? (
+              <ActivityIndicator size="small" color="#0B57D0" />
+            ) : efirmas.length > 0 ? (
+              <View className="gap-2">
+                <Text variant="muted" className="text-sm font-semibold">
+                  Ya tienes e-firmas en esta máquina:
+                </Text>
+                {efirmas.map((e) => (
+                  <Pressable
+                    key={e.rfc}
+                    onPress={() => pickExistingEfirma(e)}
+                    className="rounded-lg border border-border bg-background px-4 py-3"
+                    accessibilityRole="button"
+                  >
+                    <Text className="text-sm font-semibold text-foreground">
+                      {e.razonSocial ?? e.rfc}
+                    </Text>
+                    <Text variant="muted" className="text-xs">
+                      {e.rfc}{e.hasPassword ? '' : ' · sin contraseña guardada'}
+                    </Text>
+                  </Pressable>
+                ))}
+                <View className="my-1 h-px bg-border" />
+                <Text variant="muted" className="text-sm">
+                  O sube una nueva:
+                </Text>
+              </View>
+            ) : (
+              <Text variant="muted" className="leading-relaxed">
+                Sube tu certificado (.cer) y llave privada (.key). Extraemos tu RFC y razón social
+                automáticamente.
+              </Text>
+            )}
 
             <Pressable
               onPress={() => pickFile('cer', false)}
