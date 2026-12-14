@@ -5,6 +5,7 @@ import { Text } from "@/components/ui/text";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
+import { Header, HeaderLeft, HeaderBackButton } from "@/components/ui/header";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useCatalogos, toComboboxOptions } from "@/lib/catalogos";
 import { isLocalOrigin } from "@/lib/env";
@@ -277,6 +278,12 @@ export default function OnboardScreen() {
 
   const regimenOptions: ComboboxOption[] = toComboboxOptions(catalogos?.regimenFiscal ?? []);
 
+  // Cancelar el alta y volver al dashboard (solo en modo "Agregar contribuyente").
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/dashboard');
+  };
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -286,12 +293,20 @@ export default function OnboardScreen() {
   }
 
   return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
+    <View className="flex-1 bg-background">
+      {forceAdd ? (
+        <Header variant="transparent">
+          <HeaderLeft>
+            <HeaderBackButton onPress={goBack} />
+          </HeaderLeft>
+        </Header>
+      ) : null}
+      <ScrollView
+        className="flex-1 bg-background"
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
         <View className="mb-4 h-10 w-10 items-center justify-center rounded-xl bg-primary">
           <Text className="text-lg font-bold text-primary-foreground">F</Text>
         </View>
@@ -477,6 +492,7 @@ export default function OnboardScreen() {
           esta máquina.
         </Text>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
