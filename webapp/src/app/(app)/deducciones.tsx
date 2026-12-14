@@ -71,18 +71,15 @@ export default function DeduccionesScreen() {
   };
 
   return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerStyle={{ padding: 24 }}
-      keyboardShouldPersistTaps="handled"
-    >
+    <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled">
       <Header>
         <HeaderLeft>
           <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
         </HeaderLeft>
         <HeaderTitle>Deducciones anuales</HeaderTitle>
       </Header>
-      <View className="mx-auto mt-4 w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
+      <View className="mx-auto w-full max-w-3xl px-6 py-6">
+        <View className="mx-auto w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
         <Text variant="muted" className="mb-4 text-sm leading-relaxed">
           Tu proyección de deducciones personales (Art. 151) con tus datos reales.
         </Text>
@@ -138,6 +135,7 @@ export default function DeduccionesScreen() {
             <Text variant="muted" className="text-xs leading-relaxed">{resumen.disclaimer}</Text>
           </View>
         ) : null}
+        </View>
       </View>
     </ScrollView>
   );
