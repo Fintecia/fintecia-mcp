@@ -88,10 +88,10 @@ export function usePressAnimation(scale = 0.96) {
     transform: [{ scale: pressed.value }],
   }));
   const onPressIn = useCallback(() => {
-    pressed.value = withSpring(scale, springs.snappy);
+    pressed.set(withSpring(scale, springs.snappy));
   }, [scale, pressed]);
   const onPressOut = useCallback(() => {
-    pressed.value = withSpring(1, springs.snappy);
+    pressed.set(withSpring(1, springs.snappy));
   }, [pressed]);
   return { animatedStyle, onPressIn, onPressOut };
 }
