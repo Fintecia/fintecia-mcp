@@ -79,12 +79,12 @@ export default function DashboardScreen() {
     notifications?.credenciales.filter((c) => c.expired || c.expiringSoon).length ?? 0;
 
   return (
-    <View className="flex-1 bg-background">
+    <ScrollView className="flex-1 bg-background">
       {/* Top bar: selector de taxpayer + campanita (el logo Fintecia vive en el
-          rail lateral; no se duplica acá). Vive FUERA del ScrollView para que el
-          dropdown (popup) del selector flote sobre el contenido, sin que el main
-          pane lo cubra. */}
-      <View className="border-b border-border bg-card">
+          rail lateral; no se duplica acá). `relative z-10` lo eleva sobre el
+          main pane (sibling), para que el dropdown (popup) del selector no quede
+          cubierto. */}
+      <View className="relative z-10 border-b border-border bg-card">
         <View className="mx-auto w-full max-w-5xl flex-row items-center justify-end px-6 py-3">
           <View className="flex-row items-center gap-3">
             {taxpayers.length > 0 ? (
@@ -130,8 +130,7 @@ export default function DashboardScreen() {
         </View>
       </View>
 
-      <ScrollView className="flex-1 bg-background">
-        <View className="mx-auto w-full max-w-5xl px-6 py-8">
+      <View className="mx-auto w-full max-w-5xl px-6 py-8">
         {/* Métricas financieras (S5) */}
         <View className="mb-8 gap-3">
           <Text className="text-sm font-bold text-foreground">Tu panorama</Text>
@@ -203,7 +202,6 @@ export default function DashboardScreen() {
           ))}
         </View>
       </View>
-      </ScrollView>
-    </View>
+    </ScrollView>
   );
 }
