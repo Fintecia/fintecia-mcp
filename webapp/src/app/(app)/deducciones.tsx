@@ -78,7 +78,7 @@ export default function DeduccionesScreen() {
     >
       <Header>
         <HeaderLeft>
-          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
         </HeaderLeft>
         <HeaderTitle>Deducciones anuales</HeaderTitle>
       </Header>
