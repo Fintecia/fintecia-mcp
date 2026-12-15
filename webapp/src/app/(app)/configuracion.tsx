@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useProfile } from '@/lib/profile';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { useAutoDownload } from '@/lib/autoDownload';
 import { resolveActiveRfc } from '@/lib/active-rfc';
 
 /**
@@ -23,6 +24,7 @@ export default function ConfiguracionScreen() {
   const rfcResolved = resolveActiveRfc(rfcParam);
   const { catalogos } = useCatalogos();
   const { profile } = useProfile(rfcResolved);
+  const { config: autoDownload, save: saveAutoDownload, saving: savingAutoDownload } = useAutoDownload();
 
   const [rfc, setRfc] = useState(rfcResolved);
   const [razonSocial, setRazonSocial] = useState('');
@@ -135,6 +137,41 @@ export default function ConfiguracionScreen() {
         {error ? (
           <Text variant="small" className="mt-4 rounded-lg bg-destructive/10 p-3 text-destructive">{error}</Text>
         ) : null}
+
+        {/* Auto-descarga */}
+        <View className="mt-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <View className="flex-row items-center justify-between gap-4">
+            <View className="flex-1">
+              <Text className="text-sm font-semibold text-foreground">Descarga automática</Text>
+              <Text variant="muted" className="mt-0.5 text-xs leading-relaxed">
+                Descarga tus CFDI del SAT en segundo plano, para tenerlos listos localmente.
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => saveAutoDownload({ enabled: !autoDownload.enabled })}
+              disabled={savingAutoDownload}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: autoDownload.enabled }}
+              className={`h-7 w-12 rounded-full p-1 ${autoDownload.enabled ? 'bg-primary' : 'bg-muted'}`}
+            >
+              <View className={`h-5 w-5 rounded-full bg-background ${autoDownload.enabled ? 'ml-auto' : ''}`} />
+            </Pressable>
+          </View>
+          {autoDownload.enabled ? (
+            <View>
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">Frecuencia (horas)</Text>
+              <Input
+                value={String(autoDownload.frequencyHours)}
+                onChangeText={(t) => {
+                  const n = Number(t.replace(/\D/g, ''));
+                  if (n > 0) saveAutoDownload({ frequencyHours: n });
+                }}
+                placeholder="24"
+                keyboardType="number-pad"
+              />
+            </View>
+          ) : null}
+        </View>
 
         {/* Accesos secundarios */}
         <View className="mt-6 gap-2">
