@@ -33,19 +33,21 @@ export default function ConfiguracionScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [seeded, setSeeded] = useState(false);
+  const [seededRfc, setSeededRfc] = useState('');
 
-  // Siembra el form desde el perfil una sola vez, cuando carga (sync de estado
-  // externo asíncrono — patrón idiomático de esta SPA).
+  // Siembra el form desde el perfil cuando cambia el taxpayer (RFC). Evita
+  // re-sembrar cuando el usuario edita el form (el profile no cambia).
   useEffect(() => {
-    if (seeded || !profile) return;
+    if (!profile) return;
+    const target = (profile.rfc ?? '').toUpperCase();
+    if (seededRfc === target) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRfc(profile.rfc ?? '');
     setRazonSocial(profile.razonSocial ?? '');
     setCodigoPostal(profile.codigoPostal ?? '');
     setRegimenes(profile.regimenesFiscales?.length ? profile.regimenesFiscales : profile.regimenFiscal ? [profile.regimenFiscal] : []);
-    setSeeded(true);
-  }, [profile, seeded]);
+    setSeededRfc(target);
+  }, [profile, seededRfc]);
 
   const regimenOptions: ComboboxOption[] = toComboboxOptions(catalogos?.regimenFiscal ?? []);
 
