@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { esRfcValido } from '@/lib/validar-rfc';
 
 interface Client {
   id: string;
@@ -87,8 +88,13 @@ export default function ClientsScreen() {
   }, [load]);
 
   const create = async () => {
+    const rfcNorm = form.rfc.trim().toUpperCase();
     if (!form.rfc || !form.razonSocial || !form.codigoPostal || !form.regimenFiscalReceptor || !form.usoCfdi) {
       setError('Completa rfc, razón social, C.P., régimen y uso CFDI.');
+      return;
+    }
+    if (!esRfcValido(rfcNorm)) {
+      setError('RFC inválido: 12 caracteres (persona moral) o 13 (persona física).');
       return;
     }
     setSaving(true);
@@ -100,7 +106,7 @@ export default function ClientsScreen() {
         body: JSON.stringify({
           taxpayerRfc: rfc,
           action: 'create',
-          rfc: form.rfc,
+          rfc: rfcNorm,
           razonSocial: form.razonSocial,
           codigoPostal: form.codigoPostal,
           regimenFiscalReceptor: form.regimenFiscalReceptor,
