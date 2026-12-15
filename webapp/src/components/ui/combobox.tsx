@@ -140,9 +140,11 @@ export function Combobox({
       : placeholder
     : selected?.label ?? placeholder;
 
-  // Navegación por teclado (web). `onKeyDown` no está en los tipos de RN, así
-  // que se pasa vía cast; en nativo `onSubmitEditing` cubre Enter.
-  const handleKeyDown = (e: {
+  // Navegación por teclado (web). react-native-web REEMPLAZA `onKeyDown` del
+  // `TextInput` por su handler interno (que delega en `onKeyPress`), así que
+  // toda la navegación va por `onKeyPress`: ↑/↓ mueven el resaltado y Escape
+  // cierra. Enter lo cubre `onSubmitEditing` (web y nativo).
+  const handleKeyPress = (e: {
     nativeEvent?: { key?: string };
     key?: string;
     preventDefault?: () => void;
@@ -154,9 +156,6 @@ export function Combobox({
     } else if (key === "ArrowUp") {
       e.preventDefault?.();
       setHighlightedIndex((i) => Math.max(i - 1, 0));
-    } else if (key === "Enter") {
-      const opt = filteredOptions[highlightedIndex];
-      if (opt && !opt.disabled) handleSelect(opt.value);
     } else if (key === "Escape") {
       setOpen(false);
     }
@@ -257,10 +256,7 @@ export function Combobox({
               const opt = filteredOptions[highlightedIndex];
               if (opt && !opt.disabled) handleSelect(opt.value);
             }}
-            onKeyPress={(e) => {
-              if (e.nativeEvent.key === "Escape") setOpen(false);
-            }}
-            onKeyDown={(e) => handleKeyDown(e)}
+            onKeyPress={(e) => handleKeyPress(e)}
           />
           <ScrollView
             style={{ maxHeight: 240 }}
