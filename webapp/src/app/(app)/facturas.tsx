@@ -1,41 +1,73 @@
-import { useMemo, useState } from 'react';
 import { ScrollView, View, Pressable, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
-import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
-import { useCfdiList, type CfdiEntry } from '@/lib/cfdi';
+import { ListToolbar } from '@/components/ListToolbar';
+import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { useListQuery } from '@/lib/list';
+import { fetchApi } from '@/lib/api';
+import type { CfdiEntry } from '@/lib/cfdi';
 import { formatMxn } from '@/lib/money';
 
 /**
  * Facturas (S6) — listado de CFDI descargados del SAT, leído 100% de la
- * máquina (índice local, sin backend). Buscador + chips de dirección +
- * paginación client-side (el índice es chico y ya está en memoria).
- * Equivalente a `cfdi_list_screen.dart`.
+ * máquina (índice local, sin backend). Modo `client` de `useListQuery`: el
+ * índice se carga entero una vez y el search + chips + paginación corren en
+ * memoria (el universo es chico y ya está local).
  */
 
 type Direction = 'todas' | 'recibidas' | 'emitidas';
 
 const PAGE_SIZE = 25;
 
+// Campos de búsqueda (espejo del `matchesQuery` del MCP, ahora client-side).
+const SEARCH_FIELDS = ['emisorNombre', 'receptorNombre', 'serie', 'folio', 'uuid'] as const;
+
+function matchesQuery(entry: CfdiEntry, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return SEARCH_FIELDS.some((field) => {
+    const value = entry[field];
+    return typeof value === 'string' && value.toLowerCase().includes(q);
+  });
+}
+
 export default function FacturasScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
-  const [query, setQuery] = useState('');
-  const [direction, setDirection] = useState<Direction>('todas');
-  const [visible, setVisible] = useState(PAGE_SIZE);
-  const { cfdis, loading, error } = useCfdiList(query, rfc);
 
-  // Filtro de dirección client-side (el índice ya está acotado por RFC).
-  const filtered = useMemo(() => {
-    const dir = direction;
-    if (dir === 'todas') return cfdis;
-    return cfdis.filter((c) => (dir === 'emitidas' ? c.tipo === 'emitidos' : c.tipo !== 'emitidos'));
-  }, [cfdis, direction]);
+  const list = useListQuery<CfdiEntry, Direction>(
+    {
+      mode: 'client',
+      loadAll: async () => {
+        // Carga todo el índice local del RFC (acotado por lo descargado).
+        const res = await fetchApi('/api/cfdi', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ rfc: rfc ?? '', limit: 100000 }),
+        });
+        if (!res.ok) throw new Error(`cfdi falló: ${res.status}`);
+        const data = (await res.json()) as { cfdis?: CfdiEntry[] };
+        return data.cfdis ?? [];
+      },
+      matches: (item, query, direction) =>
+        matchesQuery(item, query) &&
+        (direction === 'todas'
+          ? true
+          : direction === 'emitidas'
+            ? item.tipo === 'emitidos'
+            : item.tipo !== 'emitidos'),
+    },
+    'todas',
+    { pageSize: PAGE_SIZE, key: rfc },
+  );
 
-  const shown = filtered.slice(0, visible);
-  const hasMore = filtered.length > shown.length;
+  const chips = [
+    { value: 'todas' as const, label: 'Todas' },
+    { value: 'recibidas' as const, label: 'Recibidas' },
+    { value: 'emitidas' as const, label: 'Emitidas' },
+  ];
 
   return (
     <ScrollView className="flex-1 bg-background">
@@ -51,60 +83,31 @@ export default function FacturasScreen() {
           {rfc ? `RFC: ${rfc} · ` : ''}CFDI descargados en esta máquina (sin salir de aquí).
         </Text>
 
-        <Input
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Buscar por emisor, receptor, serie, folio o UUID"
-          autoCorrect={false}
-          className="mb-3"
+        <ListToolbar
+          query={list.query}
+          onQueryChange={list.setQuery}
+          searchPlaceholder="Buscar por emisor, receptor, serie, folio o UUID"
+          chips={chips}
+          filter={list.filter}
+          onFilterChange={list.setFilter}
         />
 
-        {/* Chips de dirección */}
-        <View className="mb-4 flex-row gap-2">
-          {(['todas', 'recibidas', 'emitidas'] as const).map((d) => (
-            <Pressable
-              key={d}
-              onPress={() => {
-                setDirection(d);
-                setVisible(PAGE_SIZE);
-              }}
-              className={`rounded-full border px-4 py-2 ${direction === d ? 'border-primary bg-accent' : 'border-border bg-card'}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: direction === d }}
-            >
-              <Text className={`text-sm font-semibold ${direction === d ? 'text-primary' : 'text-foreground'}`}>
-                {d === 'todas' ? 'Todas' : d === 'recibidas' ? 'Recibidas' : 'Emitidas'}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        {error ? (
-          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">{error}</Text>
+        {list.error ? (
+          <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">{list.error}</Text>
         ) : null}
 
-        {loading ? (
+        {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
-        ) : filtered.length === 0 ? (
+        ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            {query ? 'Sin resultados para tu búsqueda.' : 'Todavía no hay CFDI descargados para este RFC.'}
+            {list.query ? 'Sin resultados para tu búsqueda.' : 'Todavía no hay CFDI descargados para este RFC.'}
           </Text>
         ) : (
           <View className="gap-3">
-            {shown.map((c) => (
+            {list.items.map((c) => (
               <FacturaRow key={c.uuid} c={c} onPress={() => router.push({ pathname: '/factura', params: { uuid: c.uuid } })} />
             ))}
-            {hasMore ? (
-              <Pressable
-                onPress={() => setVisible((v) => v + PAGE_SIZE)}
-                className="rounded-lg border border-border bg-card py-3"
-                accessibilityRole="button"
-              >
-                <Text className="text-center text-sm font-semibold text-foreground">
-                  Mostrar más ({filtered.length - shown.length} restantes)
-                </Text>
-              </Pressable>
-            ) : null}
+            <ShowMoreButton hasMore={list.hasMore} remaining={list.remaining} onLoadMore={list.loadMore} />
           </View>
         )}
       </View>
