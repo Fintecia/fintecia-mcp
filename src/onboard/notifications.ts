@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { extractValidTo } from "../fiel/fiel.js";
 import { listDownloadedZips } from "../fin/cfdiIndex.js";
 import type { FielStore } from "../fiel/store.js";
-import type { AutoDownloadConfig } from "../sat/autoDownload.js";
+import type { AutoDownloadSettings } from "../config.js";
 
 /**
  * Notificaciones de la webapp (S7): expiración de e-firma/CSD (fecha `validTo`
@@ -25,13 +25,13 @@ export interface CredentialNotification {
 
 export interface NotificationsResult {
   credenciales: CredentialNotification[];
-  autoDownload: { enabled: boolean; frequencyHours: number };
+  autoDownload: AutoDownloadSettings;
   lastSyncAt: string | null;
 }
 
 export interface NotificationsDeps {
   store: Pick<FielStore, "list" | "load">;
-  autoDownload: AutoDownloadConfig;
+  autoDownload: AutoDownloadSettings;
   downloadsDir: string;
   now?: () => Date;
 }
@@ -78,10 +78,7 @@ export async function buildNotifications(deps: NotificationsDeps): Promise<Notif
 
   return {
     credenciales,
-    autoDownload: {
-      enabled: deps.autoDownload.enabled,
-      frequencyHours: deps.autoDownload.frequencyHours,
-    },
+    autoDownload: deps.autoDownload,
     lastSyncAt: await lastDownloadAt(deps.downloadsDir),
   };
 }

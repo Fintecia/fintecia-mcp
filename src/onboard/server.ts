@@ -21,7 +21,7 @@ import {
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
-import { readAutoDownloadConfig, writeAutoDownloadConfig, normalizeAutoDownloadConfig } from "../config.js";
+import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "../config.js";
 import type { AutoDownloadController } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
@@ -1032,7 +1032,7 @@ export async function startOnboardServer(
           try {
             const result = await buildNotifications({
               store,
-              autoDownload: readAutoDownloadConfig(),
+              autoDownload: readAutoDownloadSettings(),
               downloadsDir: defaultDownloadsDir(),
             });
             send(200, result);
@@ -1050,15 +1050,26 @@ export async function startOnboardServer(
             return;
           }
           if (req.method === "GET") {
-            send(200, { autoDownload: readAutoDownloadConfig() });
+            send(200, { autoDownload: readAutoDownloadSettings() });
             return;
           }
           try {
-            const body = JSON.parse(await readBody(req)) as { autoDownload?: unknown };
-            const config = normalizeAutoDownloadConfig(body.autoDownload);
-            writeAutoDownloadConfig(config);
-            autoDownload?.apply(config);
-            send(200, { autoDownload: config });
+            const body = JSON.parse(await readBody(req)) as {
+              rfc?: string;
+              enabled?: boolean;
+              frequencyHours?: number;
+            };
+            let settings: AutoDownloadSettings;
+            if (body.rfc !== undefined && body.enabled !== undefined) {
+              settings = setAutoDownloadEnabled(body.rfc, body.enabled === true);
+            } else if (body.frequencyHours !== undefined) {
+              settings = setAutoDownloadFrequency(Number(body.frequencyHours));
+            } else {
+              send(400, { ok: false, error: "rfc+enabled o frequencyHours requeridos" });
+              return;
+            }
+            autoDownload?.apply(settings);
+            send(200, { autoDownload: settings });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }

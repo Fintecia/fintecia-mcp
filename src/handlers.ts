@@ -10,8 +10,8 @@ import {
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
 import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
 import { createAutoDownloadTrigger } from "./sat/autoDownloadTrigger.js";
-import { readAutoDownloadConfig, writeAutoDownloadConfig, normalizeAutoDownloadConfig } from "./config.js";
-import { startAutoDownload, type AutoDownloadLoop, type AutoDownloadConfig } from "./sat/autoDownload.js";
+import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "./config.js";
+import { startAutoDownload, type AutoDownloadLoop } from "./sat/autoDownload.js";
 import type { CifradoBinario } from "./sat/cifrado.js";
 import {
   InMemoryFielProvider,
@@ -415,18 +415,20 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     if (!controller) {
       return json({ ok: false, error: "auto-descarga no disponible" });
     }
-    // GET: sin `enabled` → devuelve la config actual.
-    if (input.enabled === undefined) {
-      return json({ ok: true, autoDownload: controller.getConfig() });
+    // SET frecuencia global.
+    if (input.frequencyHours !== undefined && input.rfc === undefined) {
+      const settings = setAutoDownloadFrequency(Number(input.frequencyHours));
+      controller.apply(settings);
+      return json({ ok: true, autoDownload: settings });
     }
-    // SET: persiste + re-aplica el loop (stop → start).
-    const config = normalizeAutoDownloadConfig({
-      enabled: input.enabled,
-      frequencyHours: input.frequencyHours,
-    });
-    writeAutoDownloadConfig(config);
-    controller.apply(config);
-    return json({ ok: true, autoDownload: config });
+    // SET enabled para un RFC.
+    if (input.rfc !== undefined && input.enabled !== undefined) {
+      const settings = setAutoDownloadEnabled(String(input.rfc), input.enabled === true);
+      controller.apply(settings);
+      return json({ ok: true, autoDownload: settings });
+    }
+    // GET: devuelve los settings actuales.
+    return json({ ok: true, autoDownload: controller.getSettings() });
   });
 
   handlers.set("fintecia_tax_summary", async (input) => {
@@ -801,8 +803,8 @@ async function uploadBatch(
  * reporta por telemetry sin detener el loop.
  */
 export interface AutoDownloadController {
-  getConfig(): AutoDownloadConfig;
-  apply(config: AutoDownloadConfig): AutoDownloadConfig;
+  getSettings(): AutoDownloadSettings;
+  apply(settings: AutoDownloadSettings): AutoDownloadSettings;
   stop(): void;
 }
 
@@ -811,31 +813,33 @@ export function createAutoDownloadController(
   opts: { daysBack?: number } = {},
 ): AutoDownloadController {
   let loop: AutoDownloadLoop | null = null;
-  let config: AutoDownloadConfig = readAutoDownloadConfig();
+  let settings: AutoDownloadSettings = readAutoDownloadSettings();
 
-  const apply = (next: AutoDownloadConfig): AutoDownloadConfig => {
+  const apply = (next: AutoDownloadSettings): AutoDownloadSettings => {
     loop?.stop();
     loop = null;
-    config = next;
-    if (config.enabled) {
+    settings = next;
+    if (settings.enabledRfcs.length > 0) {
       const jobStore = deps.jobStore ?? new InMemoryJobStore();
       const trigger = createAutoDownloadTrigger(
         deps,
         (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-        opts,
+        { ...opts, enabledRfcs: new Set(settings.enabledRfcs) },
       );
-      loop = startAutoDownload(config, trigger, {
-        onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }),
-      });
+      loop = startAutoDownload(
+        { enabled: true, frequencyHours: settings.frequencyHours },
+        trigger,
+        { onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }) },
+      );
     }
-    return config;
+    return settings;
   };
 
-  // Arranque inicial según la config persistida (off → sin loop).
-  apply(config);
+  // Arranque inicial según la config persistida (sin RFC habilitados → sin loop).
+  apply(settings);
 
   return {
-    getConfig: () => config,
+    getSettings: () => settings,
     apply,
     stop: () => {
       loop?.stop();
