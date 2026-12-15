@@ -61,9 +61,10 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
 }
 
 /**
- * Combobox inline (web-first): las opciones se renderizan debajo del trigger
- * (no en un Modal bottom-sheet). Soporta navegación por teclado: ↑/↓ mueven el
- * resaltado, Enter selecciona, Escape cierra, y tipear filtra.
+ * Combobox (web-first): por defecto el dropdown es un overlay flotante
+ * (`mode="popup"`) que NO empuja el contenido. El modo `select` (inline) queda
+ * disponible si alguna pantalla lo necesita. Soporta navegación por teclado:
+ * ↑/↓ mueven el resaltado, Enter selecciona, Escape cierra, y tipear filtra.
  */
 export function Combobox({
   className,
@@ -82,7 +83,7 @@ export function Combobox({
   disabled = false,
   clearable = false,
   autoHighlight = false,
-  mode = "select",
+  mode = "popup",
   triggerClassName,
   footer,
   ...props
