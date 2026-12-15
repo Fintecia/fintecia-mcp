@@ -21,7 +21,8 @@ import {
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
-import { readAutoDownloadConfig } from "../sat/autoDownload.js";
+import { readAutoDownloadConfig, writeAutoDownloadConfig, normalizeAutoDownloadConfig } from "../config.js";
+import type { AutoDownloadController } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
@@ -335,6 +336,7 @@ export async function startOnboardServer(
   onFielLoaded: () => void = () => {},
   cifrado?: CifradoBinario,
   onPremiumUnlocked?: (rfc: string) => void | Promise<void>,
+  autoDownload?: AutoDownloadController,
 ): Promise<{ server: Server; url: string }> {
   // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
   // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
@@ -1036,6 +1038,29 @@ export async function startOnboardServer(
             send(200, result);
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Auto-descarga (GET read / POST update). El POST persiste la config en
+        // el archivo y re-aplica el loop (stop → start) vía el controlador.
+        if (req.url === "/api/auto-download" && (req.method === "GET" || req.method === "POST")) {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (req.method === "GET") {
+            send(200, { autoDownload: readAutoDownloadConfig() });
+            return;
+          }
+          try {
+            const body = JSON.parse(await readBody(req)) as { autoDownload?: unknown };
+            const config = normalizeAutoDownloadConfig(body.autoDownload);
+            writeAutoDownloadConfig(config);
+            autoDownload?.apply(config);
+            send(200, { autoDownload: config });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
           }
           return;
         }

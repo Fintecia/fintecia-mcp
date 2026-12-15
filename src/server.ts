@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Server } from "node:http";
 import { TOOLS } from "./tools.js";
-import { createHandlers, startAutoDownloadIfEnabled, triggerDownloadForRfc, type HandlerDeps, type ToolHandler } from "./handlers.js";
+import { createHandlers, createAutoDownloadController, triggerDownloadForRfc, type HandlerDeps, type ToolHandler, type AutoDownloadController } from "./handlers.js";
 import { FINANCIALS_GLOSSARY } from "./glossary.js";
 import { TelemetryClient, type TelemetryClientConfig } from "./telemetry/client.js";
 import { SessionStore } from "./auth/session.js";
@@ -44,6 +44,8 @@ export interface Runtime {
   telemetry: TelemetryClient;
   deps: HandlerDeps;
   handlers: Map<string, ToolHandler>;
+  /** Controlador de la auto-descarga (start/stop runtime-updatable). */
+  autoDownload: AutoDownloadController;
   /** Idempotente: arranca el server HTTP una vez y devuelve su handle+URL. */
   ensureWebapp: () => Promise<{ server: Server; url: string }>;
 }
@@ -89,10 +91,12 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
       );
     },
   };
-  const handlers = createHandlers(deps);
+  // Auto-descarga local opt-in (mcp #21): controlador mutable para arrancar/
+  // detener el loop cuando la config cambie (UI o tool). Off por defecto.
+  const autoDownload = createAutoDownloadController(deps);
+  deps.autoDownload = autoDownload;
 
-  // Auto-descarga local opt-in (mcp #21): off por defecto.
-  startAutoDownloadIfEnabled(deps);
+  const handlers = createHandlers(deps);
 
   // Server HTTP idempotente: la primera llamada arranca (doble clic eager o
   // fintecia_login lazy); las siguientes devuelven el mismo handle.
@@ -106,6 +110,7 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
       () => telemetry.emit("fiel_loaded"),
       cifradoBinario,
       (rfc) => triggerDownloadForRfc(deps, rfc),
+      autoDownload,
     );
     return webappPromise;
   };
@@ -119,6 +124,7 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
     telemetry,
     deps,
     handlers,
+    autoDownload,
     ensureWebapp,
   };
 }

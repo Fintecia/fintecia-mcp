@@ -1,36 +1,4 @@
-import {
-  readAutoDownloadConfig,
-  startAutoDownload,
-} from "../../src/sat/autoDownload.js";
-
-describe("readAutoDownloadConfig", () => {
-  it("está off por defecto", () => {
-    expect(readAutoDownloadConfig({}).enabled).toBe(false);
-  });
-
-  it("se activa con FINTECIA_AUTO_DOWNLOAD=1 o true", () => {
-    expect(readAutoDownloadConfig({ FINTECIA_AUTO_DOWNLOAD: "1" }).enabled).toBe(true);
-    expect(readAutoDownloadConfig({ FINTECIA_AUTO_DOWNLOAD: "true" }).enabled).toBe(true);
-    expect(readAutoDownloadConfig({ FINTECIA_AUTO_DOWNLOAD: "0" }).enabled).toBe(false);
-  });
-
-  it("lee la frecuencia (horas) y usa 24 por defecto", () => {
-    expect(readAutoDownloadConfig({ FINTECIA_AUTO_DOWNLOAD: "1" }).frequencyHours).toBe(24);
-    expect(
-      readAutoDownloadConfig({
-        FINTECIA_AUTO_DOWNLOAD: "1",
-        FINTECIA_AUTO_DOWNLOAD_INTERVAL_HOURS: "12",
-      }).frequencyHours,
-    ).toBe(12);
-    // Inválida → default 24.
-    expect(
-      readAutoDownloadConfig({
-        FINTECIA_AUTO_DOWNLOAD: "1",
-        FINTECIA_AUTO_DOWNLOAD_INTERVAL_HOURS: "abc",
-      }).frequencyHours,
-    ).toBe(24);
-  });
-});
+import { startAutoDownload } from "../../src/sat/autoDownload.js";
 
 describe("startAutoDownload", () => {
   it("devuelve null si está desactivada", () => {
