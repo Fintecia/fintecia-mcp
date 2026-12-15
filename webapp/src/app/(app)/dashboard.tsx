@@ -1,58 +1,20 @@
-import { useEffect, useState } from 'react';
-import { ScrollView, View, Pressable } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Combobox } from '@/components/ui/combobox';
+import { ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { useFinancials } from '@/lib/financials';
-import { useNotifications } from '@/lib/notifications';
-import { useProfileList } from '@/lib/profile';
 import { formatMxn, moneyAmount } from '@/lib/money';
-import { readStoredRfc, writeStoredRfc } from '@/lib/active-rfc';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 
 /**
- * Dashboard (home) — hub posterior al onboarding. Top bar con selector de
- * taxpayer + campanita de notificaciones. Solo métricas financieras (Tu dinero /
- * Lo que ganaste / por cobrar / por pagar); las acciones de dominio viven en el
- * hub "Facturación".
+ * Dashboard (home) — hub de métricas financieras (Tu dinero / Lo que ganaste /
+ * por cobrar / por pagar) del taxpayer activo. El selector de taxpayer y la
+ * campanita viven en el `TaxpayerBar` global (Shell). Las acciones de dominio
+ * viven en el hub "Facturación".
  */
 
 export default function DashboardScreen() {
-  const router = useRouter();
-  const { rfc } = useLocalSearchParams<{ rfc?: string }>();
-
-  const [activeRfc, setActiveRfc] = useState<string>(readStoredRfc() ?? rfc ?? '');
-  // Taxpayers VINCULADOS del backend (no e-firmas locales): gastos, clientes,
-  // deducciones y financieros son recursos del backend keyed por taxpayer. Una
-  // e-firma local sin vincular no es un taxpayer consultable.
-  const { taxpayers } = useProfileList();
-  // RFC efectivo: el seleccionado si sigue vigente; si no, el primer taxpayer.
-  const effectiveRfc = activeRfc && taxpayers.some((t) => t.rfc === activeRfc) ? activeRfc : taxpayers[0]?.rfc ?? '';
+  const { effectiveRfc } = useTaxpayer();
   const { data: financials, loading: finLoading } = useFinancials(effectiveRfc);
-  const { data: notifications } = useNotifications();
-
-  useEffect(() => {
-    if (effectiveRfc) writeStoredRfc(effectiveRfc);
-  }, [effectiveRfc]);
-
-  const rfcOptions = taxpayers.map((t) => ({
-    value: t.rfc ?? '',
-    label: t.razonSocial ? `${t.razonSocial} · ${t.rfc}` : (t.rfc ?? ''),
-  }));
-
-  // Footer del selector: "Agregar contribuyente" (mismo patrón que el
-  // TaxpayerSwitcher de Flutter, que cerraba el dropdown con un ítem "Crear").
-  const addTaxpayerFooter = (
-    <Pressable
-      onPress={() => router.push({ pathname: '/onboard', params: { nuevo: '1' } })}
-      className="flex-row items-center gap-2 px-4 py-3"
-      accessibilityRole="button"
-      accessibilityLabel="Agregar contribuyente"
-    >
-      <Text className="text-base font-semibold text-primary">＋</Text>
-      <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
-    </Pressable>
-  );
 
   const balances = financials?.balances;
   const assets = moneyAmount(balances?.assets);
@@ -66,61 +28,8 @@ export default function DashboardScreen() {
   const porCobrar = moneyAmount(rp?.accountsReceivable);
   const porPagar = moneyAmount(rp?.suppliers) + moneyAmount(rp?.diverseCreditors);
 
-  const expiringCount =
-    notifications?.credenciales.filter((c) => c.expired || c.expiringSoon).length ?? 0;
-
   return (
     <ScrollView className="flex-1 bg-background">
-      {/* Top bar: selector de taxpayer + campanita (el logo Fintecia vive en el
-          rail lateral; no se duplica acá). `relative z-10` lo eleva sobre el
-          main pane (sibling), para que el dropdown (popup) del selector no quede
-          cubierto. */}
-      <View className="relative z-10 border-b border-border bg-card">
-        <View className="mx-auto w-full max-w-5xl flex-row items-center justify-end px-6 py-3">
-          <View className="flex-row items-center gap-3">
-            {taxpayers.length > 0 ? (
-              <View className="w-64">
-                <Combobox
-                  options={rfcOptions}
-                  value={effectiveRfc}
-                  onValueChange={setActiveRfc}
-                  placeholder="Selecciona el RFC"
-                  searchPlaceholder="Buscar RFC..."
-                  triggerClassName="min-h-10"
-                  mode="popup"
-                  footer={addTaxpayerFooter}
-                />
-              </View>
-            ) : (
-              // Sin taxpayers: botón + directo al alta (como Flutter
-              // TaxpayerSwitcher con `taxpayers.isEmpty`).
-              <Pressable
-                onPress={() => router.push({ pathname: '/onboard', params: { nuevo: '1' } })}
-                className="min-h-10 flex-row items-center gap-2 rounded-md border border-border bg-background px-3"
-                accessibilityRole="button"
-                accessibilityLabel="Agregar contribuyente"
-              >
-                <Text className="text-base font-semibold text-primary">＋</Text>
-                <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
-              </Pressable>
-            )}
-            <Pressable
-              onPress={() => router.push('/notificaciones')}
-              accessibilityRole="button"
-              accessibilityLabel="Notificaciones"
-              className="relative min-h-10 min-w-10 items-center justify-center rounded-md border border-border bg-background px-2"
-            >
-              <Text className="text-base">🔔</Text>
-              {expiringCount > 0 ? (
-                <View className="absolute -right-1 -top-1 h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1">
-                  <Text className="text-[10px] font-bold text-destructive-foreground">{expiringCount}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-        </View>
-      </View>
-
       <View className="mx-auto w-full max-w-5xl px-6 py-8">
         {/* Métricas financieras (S5) */}
         <View className="mb-8 gap-3">

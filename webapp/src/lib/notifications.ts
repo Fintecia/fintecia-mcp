@@ -19,7 +19,7 @@ export interface CredentialNotification {
 
 export interface NotificationsResult {
   credenciales: CredentialNotification[];
-  autoDownload: { enabled: boolean; frequencyHours: number };
+  autoDownload: { frequencyHours: number; enabledRfcs: string[] };
   lastSyncAt: string | null;
 }
 

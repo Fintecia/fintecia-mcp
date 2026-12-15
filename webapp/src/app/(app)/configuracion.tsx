@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { ScrollView, View, Pressable } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Text } from '@/components/ui/text';
 import { Input } from '@/components/ui/input';
@@ -10,7 +10,7 @@ import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useProfile } from '@/lib/profile';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { useAutoDownload } from '@/lib/autoDownload';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 
 /**
  * Configuración del taxpayer activo (S1/S3) — edita razón social, C.P. y
@@ -20,11 +20,11 @@ import { resolveActiveRfc } from '@/lib/active-rfc';
  */
 export default function ConfiguracionScreen() {
   const router = useRouter();
-  const { rfc: rfcParam } = useLocalSearchParams<{ rfc?: string }>();
-  const rfcResolved = resolveActiveRfc(rfcParam);
+  const { effectiveRfc: rfcResolved } = useTaxpayer();
   const { catalogos } = useCatalogos();
   const { profile } = useProfile(rfcResolved);
-  const { config: autoDownload, save: saveAutoDownload, saving: savingAutoDownload } = useAutoDownload();
+  const { settings: autoDownload, saveEnabled, saveFrequency, saving: savingAutoDownload } = useAutoDownload();
+  const autoDownloadEnabled = rfcResolved !== '' && autoDownload.enabledRfcs.includes(rfcResolved);
 
   const [rfc, setRfc] = useState(rfcResolved);
   const [razonSocial, setRazonSocial] = useState('');
@@ -85,9 +85,9 @@ export default function ConfiguracionScreen() {
       </Header>
 
       <View className="mx-auto w-full max-w-2xl px-6 py-6">
+        <Text className="mb-1 text-base font-semibold text-foreground">Perfil fiscal</Text>
         <Text variant="muted" className="mb-4 text-sm leading-relaxed">
-          Perfil fiscal del contribuyente vinculado. Estos datos viven junto con tu identidad y se
-          usan al facturar.
+          Datos del contribuyente vinculado. Se guardan con &ldquo;Guardar cambios&rdquo;.
         </Text>
 
         {profile ? (
@@ -148,23 +148,23 @@ export default function ConfiguracionScreen() {
               </Text>
             </View>
             <Pressable
-              onPress={() => saveAutoDownload({ enabled: !autoDownload.enabled })}
+              onPress={() => saveEnabled(rfcResolved, !autoDownloadEnabled)}
               disabled={savingAutoDownload}
               accessibilityRole="switch"
-              accessibilityState={{ checked: autoDownload.enabled }}
-              className={`h-7 w-12 rounded-full p-1 ${autoDownload.enabled ? 'bg-primary' : 'bg-muted'}`}
+              accessibilityState={{ checked: autoDownloadEnabled }}
+              className={`h-7 w-12 rounded-full p-1 ${autoDownloadEnabled ? 'bg-primary' : 'bg-muted'}`}
             >
-              <View className={`h-5 w-5 rounded-full bg-background ${autoDownload.enabled ? 'ml-auto' : ''}`} />
+              <View className={`h-5 w-5 rounded-full bg-background ${autoDownloadEnabled ? 'ml-auto' : ''}`} />
             </Pressable>
           </View>
-          {autoDownload.enabled ? (
+          {autoDownloadEnabled ? (
             <View>
               <Text className="mb-1.5 text-sm font-semibold text-foreground">Frecuencia (horas)</Text>
               <Input
                 value={String(autoDownload.frequencyHours)}
                 onChangeText={(t) => {
                   const n = Number(t.replace(/\D/g, ''));
-                  if (n > 0) saveAutoDownload({ frequencyHours: n });
+                  if (n > 0) saveFrequency(n);
                 }}
                 placeholder="24"
                 keyboardType="number-pad"

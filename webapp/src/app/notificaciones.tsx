@@ -65,13 +65,13 @@ export default function NotificacionesScreen() {
               <View className="rounded-xl border border-border bg-card p-4">
                 <View className="flex-row items-center justify-between">
                   <Text className="text-sm font-semibold text-foreground">Auto-descarga de CFDI</Text>
-                  <Badge variant={data?.autoDownload.enabled ? 'default' : 'outline'} textClassName="text-xs">
-                    {data?.autoDownload.enabled ? 'Activa' : 'Inactiva'}
+                  <Badge variant={(data?.autoDownload.enabledRfcs.length ?? 0) > 0 ? 'default' : 'outline'} textClassName="text-xs">
+                    {(data?.autoDownload.enabledRfcs.length ?? 0) > 0 ? 'Activa' : 'Inactiva'}
                   </Badge>
                 </View>
                 <Text variant="muted" className="mt-1 text-xs">
-                  {data?.autoDownload.enabled
-                    ? `Descarga automática cada ${data.autoDownload.frequencyHours} h.`
+                  {(data?.autoDownload.enabledRfcs.length ?? 0) > 0
+                    ? `Descarga automática cada ${data?.autoDownload.frequencyHours ?? 24} h para ${data?.autoDownload.enabledRfcs.length ?? 0} contribuyente(s).`
                     : 'Actívala para que tus CFDI se descarguen solos.'}
                 </Text>
                 {data?.lastSyncAt ? (

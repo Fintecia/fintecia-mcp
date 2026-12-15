@@ -1,6 +1,7 @@
 import { View, Pressable, Text as RNText } from "react-native";
 import { Link, usePathname } from "expo-router";
 import { Text } from "@/components/ui/text";
+import { TaxpayerBar } from "@/components/TaxpayerBar";
 import { cn } from "@/lib/utils";
 import { useWindowSizeClass } from "@/lib/breakpoints";
 
@@ -30,7 +31,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   if (!showRail) {
     // compact/medium: sin rail lateral (la navegación vive en el dashboard).
-    return <View className="flex-1 bg-background">{children}</View>;
+    return (
+      <View className="flex-1 bg-background">
+        <TaxpayerBar />
+        <View className="flex-1">{children}</View>
+      </View>
+    );
   }
 
   return (
@@ -63,8 +69,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </View>
       </View>
 
-      {/* Contenido */}
-      <View className="flex-1">{children}</View>
+      {/* Contenido: top bar global (selector) + pantalla */}
+      <View className="flex-1">
+        <TaxpayerBar />
+        <View className="flex-1">{children}</View>
+      </View>
     </View>
   );
 }

@@ -2,7 +2,7 @@ import { ScrollView, View, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Header, HeaderTitle } from '@/components/ui/header';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 
 /**
  * Hub del dominio Facturación (emisor + receptor + fiscal). Agrupa las acciones
@@ -20,7 +20,7 @@ const ACCIONES = [
 
 export default function FacturacionScreen() {
   const router = useRouter();
-  const rfc = resolveActiveRfc(undefined);
+  const { effectiveRfc: rfc } = useTaxpayer();
 
   return (
     <ScrollView className="flex-1 bg-background">
