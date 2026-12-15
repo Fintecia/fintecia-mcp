@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -7,6 +7,9 @@ import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { ListToolbar } from '@/components/ListToolbar';
+import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { useListQuery } from '@/lib/list';
 
 interface Gasto {
   id: string;
@@ -21,53 +24,59 @@ interface Gasto {
   updatedAt: string;
 }
 
+type EstadoFilter = 'todas' | 'pendiente_factura' | 'factura_recibida';
+
 const EMPTY_FORM = {
   concepto: '',
   monto: '',
   proveedorNombre: '',
 };
 
+const PAGE_SIZE = 25;
+
 const money = (n: number) => `$ ${n.toFixed(2)}`;
 
 /**
  * "Pedir factura" (webapp): el receptor registra gastos y sigue el estado de
- * la factura del proveedor. Lee/crea/actualiza vía `POST /api/gastos`
- * (same-origin, el MCP reenvía al backend `POST /api/v1/mcp/gastos`).
+ * la factura del proveedor. Modo `server` de `useListQuery`: search + chips de
+ * estado + paginación van al backend (`POST /api/gastos` → `listPage`).
  */
 export default function GastosScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
-  const [gastos, setGastos] = useState<Gasto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+
+  const list = useListQuery<Gasto, EstadoFilter>(
+    {
+      mode: 'server',
+      loadPage: async ({ query, filter, page, pageSize }) => {
+        const res = await fetchApi('/api/gastos', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            taxpayerRfc: rfc,
+            action: 'listPage',
+            query,
+            page,
+            pageSize,
+            estadoFactura: filter === 'todas' ? undefined : filter,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
+        return {
+          items: Array.isArray(data.items) ? data.items : [],
+          hasMore: data.hasMore === true,
+        };
+      },
+    },
+    'todas',
+    { pageSize: PAGE_SIZE, key: rfc },
+  );
+
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetchApi('/api/gastos', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
-      setGastos(Array.isArray(data) ? data : []);
-      setError(null);
-    } catch (e) {
-      setError(`No se pudo listar: ${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [rfc]);
-
-  useEffect(() => {
-    // Fetch inicial al montar. El setState ocurre tras el await (no síncrono
-    // en el cuerpo del effect); el patrón es intencional para una SPA simple.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+  const [error, setError] = useState<string | null>(null);
 
   const create = async () => {
     const monto = Number(form.monto);
@@ -97,7 +106,7 @@ export default function GastosScreen() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'no se pudo crear');
       setForm(EMPTY_FORM);
-      await load();
+      list.reload();
     } catch (e) {
       setError(`No se pudo crear: ${String(e)}`);
     } finally {
@@ -116,7 +125,7 @@ export default function GastosScreen() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'no se pudo actualizar');
-      setGastos((prev) => prev.map((g) => (g.id === gastoId ? data : g)));
+      list.reload();
     } catch (e) {
       setError(`No se pudo actualizar: ${String(e)}`);
     } finally {
@@ -124,39 +133,41 @@ export default function GastosScreen() {
     }
   };
 
-  const pendientes = gastos.filter((g) => g.estadoFactura === 'pendiente_factura');
-  const recibidas = gastos.filter((g) => g.estadoFactura === 'factura_recibida');
+  const chips = [
+    { value: 'todas' as const, label: 'Todas' },
+    { value: 'pendiente_factura' as const, label: 'Pendientes' },
+    { value: 'factura_recibida' as const, label: 'Recibidas' },
+  ];
 
-  const renderGasto = (
-    g: Gasto,
-    actionLabel: string,
-    action: 'markRecibida' | 'desmarcar',
-  ) => (
-    <View key={g.id} className="rounded-2xl border border-border bg-card p-4">
-      <View className="flex-row items-start justify-between">
-        <View className="flex-1 pr-3">
-          <Text className="text-[15px] font-bold text-foreground">{g.concepto}</Text>
-          {g.proveedorNombre ? (
-            <Text variant="muted" className="mt-0.5 text-sm">{g.proveedorNombre}</Text>
-          ) : null}
-          {g.fecha ? (
-            <Text variant="muted" className="mt-0.5 text-xs">{g.fecha}</Text>
-          ) : null}
+  const renderGasto = (g: Gasto) => {
+    const pendiente = g.estadoFactura === 'pendiente_factura';
+    return (
+      <View key={g.id} className="rounded-2xl border border-border bg-card p-4">
+        <View className="flex-row items-start justify-between">
+          <View className="flex-1 pr-3">
+            <Text className="text-[15px] font-bold text-foreground">{g.concepto}</Text>
+            {g.proveedorNombre ? (
+              <Text variant="muted" className="mt-0.5 text-sm">{g.proveedorNombre}</Text>
+            ) : null}
+            {g.fecha ? (
+              <Text variant="muted" className="mt-0.5 text-xs">{g.fecha}</Text>
+            ) : null}
+          </View>
+          <Text className="text-[15px] font-bold text-foreground">{money(g.monto)}</Text>
         </View>
-        <Text className="text-[15px] font-bold text-foreground">{money(g.monto)}</Text>
+        <Button
+          variant="outline"
+          size="sm"
+          loading={mutatingId === g.id}
+          textClassName="text-sm font-semibold"
+          className="mt-3"
+          onPress={() => marcar(pendiente ? 'markRecibida' : 'desmarcar', g.id)}
+        >
+          {pendiente ? 'Marcar recibida' : 'Deshacer'}
+        </Button>
       </View>
-      <Button
-        variant="outline"
-        size="sm"
-        loading={mutatingId === g.id}
-        textClassName="text-sm font-semibold"
-        className="mt-3"
-        onPress={() => marcar(action, g.id)}
-      >
-        {actionLabel}
-      </Button>
-    </View>
-  );
+    );
+  };
 
   return (
     <ScrollView className="flex-1 bg-background">
@@ -169,9 +180,9 @@ export default function GastosScreen() {
       <View className="mx-auto w-full max-w-3xl px-6 py-6">
         <Text variant="muted" className="mb-6 text-sm">RFC: {rfc}</Text>
 
-        {error ? (
+        {error || list.error ? (
           <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
-            {error}
+            {error ?? list.error}
           </Text>
         ) : null}
 
@@ -201,26 +212,25 @@ export default function GastosScreen() {
           </Button>
         </View>
 
-        {loading ? (
+        <ListToolbar
+          query={list.query}
+          onQueryChange={list.setQuery}
+          searchPlaceholder="Buscar por concepto o proveedor"
+          chips={chips}
+          filter={list.filter}
+          onFilterChange={list.setFilter}
+        />
+
+        {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
-        ) : gastos.length === 0 ? (
+        ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            No tienes gastos todavía.
+            {list.query ? 'Sin resultados para tu búsqueda.' : 'No tienes gastos todavía.'}
           </Text>
         ) : (
-          <View className="gap-6">
-            {pendientes.length > 0 ? (
-              <View className="gap-3">
-                <Text variant="muted" className="text-sm font-bold">Pendientes de factura</Text>
-                {pendientes.map((g) => renderGasto(g, 'Marcar recibida', 'markRecibida'))}
-              </View>
-            ) : null}
-            {recibidas.length > 0 ? (
-              <View className="gap-3">
-                <Text className="text-sm font-bold text-foreground">Factura recibida</Text>
-                {recibidas.map((g) => renderGasto(g, 'Deshacer', 'desmarcar'))}
-              </View>
-            ) : null}
+          <View className="gap-3">
+            {list.items.map((g) => renderGasto(g))}
+            <ShowMoreButton hasMore={list.hasMore} onLoadMore={list.loadMore} />
           </View>
         )}
       </View>

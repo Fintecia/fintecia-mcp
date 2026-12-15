@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { fetchApi } from '@/lib/api';
-import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { ScrollView, View, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
+import { fetchApi } from '@/lib/api';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Text } from '@/components/ui/text';
+import { ListToolbar } from '@/components/ListToolbar';
+import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { useListQuery } from '@/lib/list';
 
 interface Reminder {
   id: string;
@@ -15,46 +17,55 @@ interface Reminder {
   createdAt: string;
 }
 
+type TipoFilter = 'todas' | 'corte_comercial' | 'corte_legal';
+
 const LABEL: Record<Reminder['type'], string> = {
   corte_comercial: 'Corte comercial (fin de mes)',
   corte_legal: 'Cierre del ejercicio (31-dic)',
 };
 
+const PAGE_SIZE = 25;
+
 /**
- * Recordatorios de vencimiento (FEP #204, T8/S8). Lista los recordatorios
- * generados por el scheduler del backend vía `POST /api/reminders` (same-origin,
- * el MCP reenvía al backend `POST /api/v1/mcp/reminders`).
+ * Recordatorios de vencimiento (FEP #204, T8/S8). Modo `client` de
+ * `useListQuery`: son pocos por taxpayer, así que se cargan todos y el search +
+ * chips de tipo corren en memoria.
  */
 export default function RemindersScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
-  const [reminders, setReminders] = useState<Reminder[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetchApi('/api/reminders', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
-      setReminders(Array.isArray(data) ? data : []);
-      setError(null);
-    } catch (e) {
-      setError(`No se pudo listar: ${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [rfc]);
+  const list = useListQuery<Reminder, TipoFilter>(
+    {
+      mode: 'client',
+      loadAll: async () => {
+        const res = await fetchApi('/api/reminders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
+        return Array.isArray(data) ? data : [];
+      },
+      matches: (item, query, filter) => {
+        const q = query.trim().toLowerCase();
+        const label = LABEL[item.type];
+        const matchQuery =
+          !q || label.toLowerCase().includes(q) || item.corte.toLowerCase().includes(q);
+        const matchTipo = filter === 'todas' || item.type === filter;
+        return matchQuery && matchTipo;
+      },
+    },
+    'todas',
+    { pageSize: PAGE_SIZE, key: rfc },
+  );
 
-  useEffect(() => {
-    // Fetch inicial al montar (mismo patrón que gastos.tsx).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+  const chips = [
+    { value: 'todas' as const, label: 'Todas' },
+    { value: 'corte_comercial' as const, label: 'Comercial' },
+    { value: 'corte_legal' as const, label: 'Legal' },
+  ];
 
   return (
     <ScrollView className="flex-1 bg-background">
@@ -67,21 +78,30 @@ export default function RemindersScreen() {
       <View className="mx-auto w-full max-w-3xl px-6 py-6">
         <Text variant="muted" className="mb-6 text-sm">RFC: {rfc}</Text>
 
-        {error ? (
+        {list.error ? (
           <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
-            {error}
+            {list.error}
           </Text>
         ) : null}
 
-        {loading ? (
+        <ListToolbar
+          query={list.query}
+          onQueryChange={list.setQuery}
+          searchPlaceholder="Buscar por tipo o corte"
+          chips={chips}
+          filter={list.filter}
+          onFilterChange={list.setFilter}
+        />
+
+        {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
-        ) : reminders.length === 0 ? (
+        ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            No tienes recordatorios pendientes.
+            {list.query ? 'Sin resultados para tu búsqueda.' : 'No tienes recordatorios pendientes.'}
           </Text>
         ) : (
           <View className="gap-3">
-            {reminders.map((r) => (
+            {list.items.map((r) => (
               <View key={r.id} className="rounded-2xl border border-border bg-card p-4">
                 <Text className="text-[15px] font-bold text-foreground">{LABEL[r.type]}</Text>
                 <Text variant="muted" className="mt-1 text-sm">Corte: {r.corte}</Text>
@@ -90,6 +110,7 @@ export default function RemindersScreen() {
                 </Text>
               </View>
             ))}
+            <ShowMoreButton hasMore={list.hasMore} remaining={list.remaining} onLoadMore={list.loadMore} />
           </View>
         )}
       </View>
