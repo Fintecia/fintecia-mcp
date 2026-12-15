@@ -25,10 +25,19 @@ interface Client {
   emails: string[];
 }
 
-type IvaTipo = '16' | '0' | 'exento';
+type IvaTipo = '16' | '8' | '0' | 'exento';
+
+/** Tasa IVA por tipo (fracción): 16% general, 8% frontera, 0% tasa cero, exento. */
+const IVA_TASA: Record<IvaTipo, number | null> = {
+  '16': 0.16,
+  '8': 0.08,
+  '0': 0,
+  'exento': null,
+};
 
 const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
   { key: '16', label: 'IVA 16%' },
+  { key: '8', label: 'IVA 8% (frontera)' },
   { key: '0', label: 'IVA 0%' },
   { key: 'exento', label: 'Exento' },
 ];
@@ -142,7 +151,7 @@ export default function EmitirScreen() {
     const ok = esMontoPositivo(c.cantidad) && esMontoPositivo(c.valorUnitario);
     const base = ok ? cantidadNum * valorNum : 0;
     const isExento = c.ivaTipo === 'exento';
-    const tasa = c.ivaTipo === '16' ? 0.16 : c.ivaTipo === '0' ? 0 : null;
+    const tasa = IVA_TASA[c.ivaTipo];
     const iva = isExento ? 0 : base * (tasa ?? 0);
     return { c, base, iva, isExento, tasa };
   });
@@ -296,23 +305,17 @@ export default function EmitirScreen() {
                   No tienes clientes. Agrégalos antes de facturar.
                 </Text>
               ) : (
-                <View className="gap-2">
-                  {clients.map((c) => (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => setClientId(c.id)}
-                      className={`rounded-xl border px-4 py-3 ${
-                        clientId === c.id ? 'border-primary bg-accent' : 'border-border bg-card'
-                      }`}
-                      accessibilityRole="button"
-                    >
-                      <Text className="text-sm font-semibold text-foreground">{c.razonSocial}</Text>
-                      <Text variant="muted" className="text-xs">
-                        {c.rfc} · {c.usoCfdi}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
+                <Combobox
+                  options={clients.map((c) => ({
+                    value: c.id,
+                    label: `${c.razonSocial} · ${c.rfc}`,
+                  }))}
+                  value={clientId ?? ''}
+                  onValueChange={(id) => setClientId(id || null)}
+                  placeholder="Elige el receptor"
+                  searchPlaceholder="Buscar cliente por nombre o RFC..."
+                  mode="popup"
+                />
               )}
             </View>
 
@@ -360,6 +363,7 @@ export default function EmitirScreen() {
                         value={c.claveUnidad}
                         onValueChange={(v) => updateConcepto(c.id, { claveUnidad: v })}
                         placeholder="Unidad"
+                        mode="popup"
                       />
                     </View>
                     <Input
