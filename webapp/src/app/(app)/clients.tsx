@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,8 +39,7 @@ const EMPTY_FORM = {
  * `POST /api/clients` (same-origin, el MCP reenvía al backend con el token).
  */
 export default function ClientsScreen() {
-  const { rfc: rfcParam } = useLocalSearchParams<{ rfc: string }>();
-  const rfc = resolveActiveRfc(rfcParam);
+  const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const { catalogos } = useCatalogos();
   const [clients, setClients] = useState<Client[]>([]);

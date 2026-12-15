@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
@@ -61,8 +61,7 @@ function nuevoConcepto(): ConceptoLine {
  * (colapsables, uno abierto a la vez). POSTea a /api/emitir.
  */
 export default function EmitirScreen() {
-  const { rfc: rfcParam } = useLocalSearchParams<{ rfc: string }>();
-  const rfc = resolveActiveRfc(rfcParam);
+  const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const { catalogos } = useCatalogos();
   const { profile } = useProfile(rfc);

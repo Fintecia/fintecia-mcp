@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, View, Pressable, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
@@ -20,8 +20,7 @@ type Direction = 'todas' | 'recibidas' | 'emitidas';
 const PAGE_SIZE = 25;
 
 export default function FacturasScreen() {
-  const { rfc: rfcParam } = useLocalSearchParams<{ rfc?: string }>();
-  const rfc = resolveActiveRfc(rfcParam);
+  const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [direction, setDirection] = useState<Direction>('todas');

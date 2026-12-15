@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { View, ScrollView } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { resolveActiveRfc } from '@/lib/active-rfc';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,12 +37,18 @@ function money(n: number): string {
 }
 
 export default function DeduccionesScreen() {
-  const { rfc: rfcParam } = useLocalSearchParams<{ rfc?: string }>();
   const router = useRouter();
-  const [rfc, setRfc] = useState(resolveActiveRfc(rfcParam));
+  const { effectiveRfc } = useTaxpayer();
+  const [rfc, setRfc] = useState(effectiveRfc);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resumen, setResumen] = useState<Resumen | null>(null);
+
+  // Sincroniza el input de RFC cuando el selector cambia de contribuyente.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRfc(effectiveRfc);
+  }, [effectiveRfc]);
 
   const consultar = async () => {
     const rfcNorm = rfc.trim().toUpperCase();
