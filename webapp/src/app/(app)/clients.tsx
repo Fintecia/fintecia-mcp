@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { ListToolbar } from '@/components/ListToolbar';
+import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { useListQuery } from '@/lib/list';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { esRfcValido } from '@/lib/validar-rfc';
 
@@ -35,57 +38,66 @@ const EMPTY_FORM = {
   emails: '',
 };
 
+const PAGE_SIZE = 25;
+
 /**
- * Catálogo de clientes (receptores). Lee/crea vía el MCP (gateway dual):
- * `POST /api/clients` (same-origin, el MCP reenvía al backend con el token).
+ * Catálogo de clientes (receptores). Modo `server` de `useListQuery`: el search
+ * + la paginación van al backend (`POST /api/clients` → `listPage`), la pantalla
+ * solo muestra la página actual. Las sugerencias (candidatos desde CFDI emitidos)
+ * viven aparte, igual que antes.
  */
 export default function ClientsScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const { catalogos } = useCatalogos();
-  const [clients, setClients] = useState<Client[]>([]);
+
+  const list = useListQuery<Client, 'all'>(
+    {
+      mode: 'server',
+      loadPage: async ({ query, page, pageSize }) => {
+        const res = await fetchApi('/api/clients', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ taxpayerRfc: rfc, action: 'listPage', query, page, pageSize }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
+        return {
+          items: Array.isArray(data.items) ? data.items : [],
+          hasMore: data.hasMore === true,
+        };
+      },
+    },
+    'all',
+    { pageSize: PAGE_SIZE, key: rfc },
+  );
+
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [clientsRes, candidatesRes] = await Promise.all([
-        fetchApi('/api/clients', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
-        }),
-        fetchApi('/api/candidates', {
+  // Candidatos a clientes desde los CFDI emitidos locales (independiente del listado).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchApi('/api/candidates', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({}),
-        }),
-      ]);
-      const clientsData = await clientsRes.json();
-      const candidatesData = await candidatesRes.json();
-      if (!clientsRes.ok) throw new Error(clientsData.error ?? 'no se pudo listar');
-      setClients(Array.isArray(clientsData) ? clientsData : []);
-      setCandidates(
-        Array.isArray(candidatesData.candidates) ? candidatesData.candidates : [],
-      );
-      setError(null);
-    } catch (e) {
-      setError(`No se pudo listar: ${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [rfc]);
-
-  useEffect(() => {
-    // Fetch inicial al montar. El setState ocurre tras el await (no síncrono
-    // en el cuerpo del effect); el patrón es intencional para una SPA simple.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+        });
+        const data = await res.json();
+        if (!cancelled) setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+      } catch {
+        // los candidatos son opcionales; el listado no depende de ellos
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const create = async () => {
     const rfcNorm = form.rfc.trim().toUpperCase();
@@ -118,8 +130,7 @@ export default function ClientsScreen() {
       if (!res.ok) throw new Error(data.error ?? 'no se pudo crear');
       setForm(EMPTY_FORM);
       setShowForm(false);
-      setLoading(true);
-      await load();
+      list.reload();
     } catch (e) {
       setError(`No se pudo crear: ${String(e)}`);
     } finally {
@@ -195,9 +206,9 @@ export default function ClientsScreen() {
           </View>
         ) : null}
 
-        {error ? (
+        {error || list.error ? (
           <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
-            {error}
+            {error ?? list.error}
           </Text>
         ) : null}
 
@@ -227,15 +238,24 @@ export default function ClientsScreen() {
           </View>
         ) : null}
 
-        {loading ? (
+        <ListToolbar
+          query={list.query}
+          onQueryChange={list.setQuery}
+          searchPlaceholder="Buscar cliente por razón social o RFC"
+          chips={[]}
+          filter={list.filter}
+          onFilterChange={list.setFilter}
+        />
+
+        {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
-        ) : clients.length === 0 ? (
+        ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            Todavía no tienes clientes. Agrega el primero.
+            {list.query ? 'Sin resultados para tu búsqueda.' : 'Todavía no tienes clientes. Agrega el primero.'}
           </Text>
         ) : (
           <View className="gap-3">
-            {clients.map((c) => (
+            {list.items.map((c) => (
               <View key={c.id} className="rounded-2xl border border-border bg-card p-4">
                 <Text className="text-[15px] font-bold text-foreground">{c.razonSocial}</Text>
                 <Text variant="muted" className="mt-1 text-sm">
@@ -246,6 +266,7 @@ export default function ClientsScreen() {
                 ) : null}
               </View>
             ))}
+            <ShowMoreButton hasMore={list.hasMore} onLoadMore={list.loadMore} />
           </View>
         )}
       </View>
