@@ -273,8 +273,12 @@ export default function EmitirScreen() {
           </View>
         ) : (
           <View className="gap-4">
+            {/* z-index escalonado (Emisor > Receptor > Conceptos > Total): los
+                dropdowns (popup) de arriba flotan sobre las cards de abajo. El
+                Collapsible de conceptos crea un stacking context (animación
+                reanimated), por eso no alcanza con `z-50` solo en el Combobox. */}
             {/* Emisor */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-40 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Emisor</Text>
               <View>
                 <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
@@ -296,7 +300,7 @@ export default function EmitirScreen() {
             </View>
 
             {/* Receptor */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-30 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Receptor</Text>
               {loading ? (
                 <ActivityIndicator size="small" color="#0B57D0" />
@@ -320,7 +324,7 @@ export default function EmitirScreen() {
             </View>
 
             {/* Conceptos (N, colapsables) */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-20 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Conceptos</Text>
               {conceptos.map((c, idx) => (
                 <Collapsible
@@ -414,7 +418,7 @@ export default function EmitirScreen() {
             </View>
 
             {/* Total */}
-            <View className="gap-2 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-10 gap-2 rounded-2xl border border-border bg-card p-5">
               <View className="flex-row justify-between">
                 <Text variant="muted" className="text-sm">Subtotal</Text>
                 <Price amount={totalBase} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
