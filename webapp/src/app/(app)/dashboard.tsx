@@ -12,19 +12,10 @@ import { readStoredRfc, writeStoredRfc } from '@/lib/active-rfc';
 
 /**
  * Dashboard (home) — hub posterior al onboarding. Top bar con selector de
- * taxpayer + campanita de notificaciones. Sección de métricas financieras
- * (Tu dinero / Lo que ganaste / por cobrar / por pagar) leídas del backend vía
- * el MCP, y grid de acciones (Facturar, Pedir factura, Clientes, Deducciones,
- * Recordatorios, Facturas).
+ * taxpayer + campanita de notificaciones. Solo métricas financieras (Tu dinero /
+ * Lo que ganaste / por cobrar / por pagar); las acciones de dominio viven en el
+ * hub "Facturación".
  */
-const ACCIONES = [
-  { ruta: '/emitir', titulo: 'Facturar', descripcion: 'Emite una factura (CFDI) en un clic.' },
-  { ruta: '/gastos', titulo: 'Pedir factura', descripcion: 'Registra gastos y sigue el estado de cada proveedor.' },
-  { ruta: '/clients', titulo: 'Clientes', descripcion: 'Tu catálogo de receptores.' },
-  { ruta: '/deducciones', titulo: 'Deducciones', descripcion: 'Tu proyección anual de deducciones (Art. 151).' },
-  { ruta: '/facturas', titulo: 'Facturas', descripcion: 'Tus CFDI descargados del SAT (local).' },
-  { ruta: '/reminders', titulo: 'Recordatorios', descripcion: 'Cortes y cierres del ejercicio pendientes.' },
-] as const;
 
 export default function DashboardScreen() {
   const router = useRouter();
@@ -180,26 +171,6 @@ export default function DashboardScreen() {
               </View>
             </View>
           )}
-        </View>
-
-        {/* Acciones en grid de 2 columnas (cards cuadradas) */}
-        <View className="-mx-1.5 flex-row flex-wrap">
-          {ACCIONES.map((a) => (
-            <View key={a.ruta} className="w-1/2 p-1.5">
-              <Pressable
-                onPress={() => router.push({ pathname: a.ruta, params: { rfc: effectiveRfc } })}
-                className="h-full"
-                accessibilityRole="button"
-              >
-                <Card className="h-full justify-between">
-                  <CardHeader>
-                    <CardTitle className="text-base">{a.titulo}</CardTitle>
-                    <CardDescription className="leading-snug">{a.descripcion}</CardDescription>
-                  </CardHeader>
-                </Card>
-              </Pressable>
-            </View>
-          ))}
         </View>
       </View>
     </ScrollView>

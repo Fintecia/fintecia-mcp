@@ -19,12 +19,7 @@ export interface ShellLink {
 
 const LINKS: ShellLink[] = [
   { ruta: "/dashboard", titulo: "Inicio" },
-  { ruta: "/emitir", titulo: "Facturar" },
-  { ruta: "/gastos", titulo: "Pedir factura" },
-  { ruta: "/clients", titulo: "Clientes" },
-  { ruta: "/deducciones", titulo: "Deducciones" },
-  { ruta: "/facturas", titulo: "Facturas" },
-  { ruta: "/reminders", titulo: "Recordatorios" },
+  { ruta: "/facturacion", titulo: "Facturación" },
   { ruta: "/configuracion", titulo: "Configuración" },
 ];
 

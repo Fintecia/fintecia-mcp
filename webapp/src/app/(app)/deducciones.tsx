@@ -74,7 +74,7 @@ export default function DeduccionesScreen() {
     <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/facturacion"))} />
         </HeaderLeft>
         <HeaderTitle>Deducciones anuales</HeaderTitle>
       </Header>

@@ -42,7 +42,7 @@ export default function FacturasScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace('/facturacion'))} />
         </HeaderLeft>
         <HeaderTitle>Facturas</HeaderTitle>
       </Header>
