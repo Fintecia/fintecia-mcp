@@ -15,7 +15,6 @@ const ACCIONES = [
   { ruta: '/clients', titulo: 'Clientes', descripcion: 'Tu catálogo de receptores.' },
   { ruta: '/facturas', titulo: 'Facturas', descripcion: 'Tus CFDI descargados del SAT (local).' },
   { ruta: '/deducciones', titulo: 'Deducciones', descripcion: 'Tu proyección anual de deducciones (Art. 151).' },
-  { ruta: '/reminders', titulo: 'Recordatorios', descripcion: 'Cortes y cierres del ejercicio pendientes.' },
 ] as const;
 
 export default function FacturacionScreen() {
