@@ -3,13 +3,17 @@ import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { useProfile } from '@/lib/profile';
+import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { Combobox } from '@/components/ui/combobox';
 import { ListToolbar } from '@/components/ListToolbar';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { useListQuery } from '@/lib/list';
+import { buildPedirFacturaMessage } from '@/lib/pedir-factura';
 
 interface Gasto {
   id: string;
@@ -30,20 +34,35 @@ const EMPTY_FORM = {
   concepto: '',
   monto: '',
   proveedorNombre: '',
+  usoCfdi: '',
+  formaPago: '',
 };
 
 const PAGE_SIZE = 25;
 
 const money = (n: number) => `$ ${n.toFixed(2)}`;
 
+/** "clave · descripción" para un catálogo SAT, o la clave cruda si no está. */
+function catalogoLabel(
+  items: { clave: string; descripcion: string }[] | undefined,
+  clave: string,
+): string {
+  const item = items?.find((o) => o.clave === clave);
+  return item ? `${item.clave} · ${item.descripcion}` : clave;
+}
+
 /**
- * "Pedir factura" (webapp): el receptor registra gastos y sigue el estado de
- * la factura del proveedor. Modo `server` de `useListQuery`: search + chips de
- * estado + paginación van al backend (`POST /api/gastos` → `listPage`).
+ * "Pedir factura" (webapp): el receptor registra un gasto (el concepto/monto son
+ * para identificarlo) y comparte SOLO sus datos fiscales (RFC + razón social +
+ * C.P. + régimen + uso CFDI + forma de pago) vía el share sheet del sistema
+ * (`navigator.share`), para que el proveedor emita la factura nominativa. El
+ * usuario elige a quién/envío; no hace falta el teléfono del proveedor.
  */
 export default function GastosScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
+  const { catalogos } = useCatalogos();
+  const { profile } = useProfile(rfc);
 
   const list = useListQuery<Gasto, EstadoFilter>(
     {
@@ -77,15 +96,16 @@ export default function GastosScreen() {
   const [saving, setSaving] = useState(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const usoCfdiOptions = toComboboxOptions(catalogos?.usoCfdi ?? []);
+  const formaPagoOptions = toComboboxOptions(catalogos?.formaPago ?? []);
+
+  const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((f) => ({ ...f, ...patch }));
 
   const create = async () => {
     const monto = Number(form.monto);
-    if (
-      !form.concepto.trim() ||
-      !form.monto.trim() ||
-      !Number.isFinite(monto) ||
-      monto <= 0
-    ) {
+    if (!form.concepto.trim() || !form.monto.trim() || !Number.isFinite(monto) || monto <= 0) {
       setError('Completa el concepto y un monto mayor a cero.');
       return;
     }
@@ -111,6 +131,46 @@ export default function GastosScreen() {
       setError(`No se pudo crear: ${String(e)}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const compartir = async () => {
+    if (!form.usoCfdi) {
+      setError('Selecciona el uso de CFDI.');
+      return;
+    }
+    const razonSocial = profile?.razonSocial ?? '';
+    const codigoPostal = profile?.codigoPostal ?? '';
+    if (!razonSocial || !codigoPostal) {
+      setError('Tu perfil fiscal aún no está listo. Esperá un momento y volvé a intentar.');
+      return;
+    }
+    const message = buildPedirFacturaMessage({
+      rfc,
+      razonSocial,
+      codigoPostal,
+      regimen: catalogoLabel(catalogos?.regimenFiscal, profile?.regimenFiscal ?? ''),
+      usoCfdi: catalogoLabel(catalogos?.usoCfdi, form.usoCfdi),
+      formaPago: form.formaPago ? catalogoLabel(catalogos?.formaPago, form.formaPago) : undefined,
+    });
+    const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as
+      | {
+          share?: (data: { text: string; title?: string }) => Promise<void>;
+          clipboard?: { writeText?: (t: string) => Promise<void> };
+        }
+      | undefined;
+    try {
+      if (typeof nav?.share === 'function') {
+        await nav.share({ text: message, title: 'Pedir factura' });
+      } else if (typeof nav?.clipboard?.writeText === 'function') {
+        await nav.clipboard.writeText(message);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 3000);
+      } else {
+        setError('Tu navegador no permite compartir; copiá el mensaje a mano.');
+      }
+    } catch {
+      // El usuario canceló el share sheet. Sin error.
     }
   };
 
@@ -170,7 +230,7 @@ export default function GastosScreen() {
   };
 
   return (
-    <ScrollView className="flex-1 bg-background">
+    <ScrollView className="flex-1 bg-background" keyboardShouldPersistTaps="handled">
       <Header>
         <HeaderLeft>
           <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/facturacion"))} />
@@ -186,30 +246,68 @@ export default function GastosScreen() {
           </Text>
         ) : null}
 
-        <View className="mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
-          <Text className="text-sm font-bold text-foreground">Registrar gasto</Text>
+        <View className="relative z-10 mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <Text className="text-sm font-bold text-foreground">Registrar gasto y pedir factura</Text>
           <Input
             value={form.concepto}
-            onChangeText={(t) => setForm((f) => ({ ...f, concepto: t }))}
+            onChangeText={(t) => set({ concepto: t })}
             placeholder="Concepto (ej. Papelería)"
             autoCorrect={false}
           />
           <Input
             value={form.monto}
-            onChangeText={(t) => setForm((f) => ({ ...f, monto: t }))}
+            onChangeText={(t) => set({ monto: t })}
             placeholder="Monto (MXN)"
             keyboardType="decimal-pad"
           />
           <Input
             value={form.proveedorNombre}
-            onChangeText={(t) => setForm((f) => ({ ...f, proveedorNombre: t }))}
+            onChangeText={(t) => set({ proveedorNombre: t })}
             placeholder="Proveedor (opcional)"
             autoCapitalize="words"
             autoCorrect={false}
           />
+
+          <View className="relative z-20">
+            <Text className="mb-1.5 text-sm font-semibold text-foreground">Uso de CFDI</Text>
+            <Combobox
+              options={usoCfdiOptions}
+              value={form.usoCfdi}
+              onValueChange={(v) => set({ usoCfdi: v })}
+              placeholder="Selecciona el uso de CFDI"
+              searchPlaceholder="Buscar uso CFDI..."
+            />
+          </View>
+
+          <View className="relative z-10">
+            <Text className="mb-1.5 text-sm font-semibold text-foreground">Forma de pago (opcional)</Text>
+            <Combobox
+              options={formaPagoOptions}
+              value={form.formaPago}
+              onValueChange={(v) => set({ formaPago: v })}
+              placeholder="Forma de pago"
+              searchPlaceholder="Buscar forma de pago..."
+              clearable
+            />
+          </View>
+
           <Button onPress={create} loading={saving} textClassName="text-[15px] font-semibold">
             Registrar
           </Button>
+
+          <Button
+            variant="outline"
+            onPress={() => void compartir()}
+            textClassName="text-sm font-semibold"
+          >
+            Compartir pedido
+          </Button>
+
+          {copied ? (
+            <Text variant="small" className="rounded-lg bg-secondary p-3 text-foreground">
+              Mensaje copiado al portapapeles ✓
+            </Text>
+          ) : null}
         </View>
 
         <ListToolbar
