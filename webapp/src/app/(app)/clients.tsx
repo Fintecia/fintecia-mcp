@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
+import { ListToolbar } from '@/components/ListToolbar';
+import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { useListQuery } from '@/lib/list';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
+import { esRfcValido } from '@/lib/validar-rfc';
 
 interface Client {
   id: string;
@@ -32,73 +38,87 @@ const EMPTY_FORM = {
   emails: '',
 };
 
+const PAGE_SIZE = 25;
+
 /**
- * Catálogo de clientes (receptores). Lee/crea vía el MCP (gateway dual):
- * `POST /api/clients` (same-origin, el MCP reenvía al backend con el token).
+ * Catálogo de clientes (receptores). Modo `server` de `useListQuery`: el search
+ * + la paginación van al backend (`POST /api/clients` → `listPage`), la pantalla
+ * solo muestra la página actual. Las sugerencias (candidatos desde CFDI emitidos)
+ * viven aparte, igual que antes.
  */
 export default function ClientsScreen() {
-  const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const { catalogos } = useCatalogos();
-  const [clients, setClients] = useState<Client[]>([]);
+
+  const list = useListQuery<Client, 'all'>(
+    {
+      mode: 'server',
+      loadPage: async ({ query, page, pageSize }) => {
+        const res = await fetchApi('/api/clients', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ taxpayerRfc: rfc, action: 'listPage', query, page, pageSize }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? 'no se pudo listar');
+        return {
+          items: Array.isArray(data.items) ? data.items : [],
+          hasMore: data.hasMore === true,
+        };
+      },
+    },
+    'all',
+    { pageSize: PAGE_SIZE, key: rfc },
+  );
+
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [clientsRes, candidatesRes] = await Promise.all([
-        fetch('/api/clients', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
-        }),
-        fetch('/api/candidates', {
+  // Candidatos a clientes desde los CFDI emitidos locales (independiente del listado).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchApi('/api/candidates', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({}),
-        }),
-      ]);
-      const clientsData = await clientsRes.json();
-      const candidatesData = await candidatesRes.json();
-      if (!clientsRes.ok) throw new Error(clientsData.error ?? 'no se pudo listar');
-      setClients(Array.isArray(clientsData) ? clientsData : []);
-      setCandidates(
-        Array.isArray(candidatesData.candidates) ? candidatesData.candidates : [],
-      );
-      setError(null);
-    } catch (e) {
-      setError(`No se pudo listar: ${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [rfc]);
-
-  useEffect(() => {
-    // Fetch inicial al montar. El setState ocurre tras el await (no síncrono
-    // en el cuerpo del effect); el patrón es intencional para una SPA simple.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+        });
+        const data = await res.json();
+        if (!cancelled) setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+      } catch {
+        // los candidatos son opcionales; el listado no depende de ellos
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const create = async () => {
+    const rfcNorm = form.rfc.trim().toUpperCase();
     if (!form.rfc || !form.razonSocial || !form.codigoPostal || !form.regimenFiscalReceptor || !form.usoCfdi) {
       setError('Completa rfc, razón social, C.P., régimen y uso CFDI.');
+      return;
+    }
+    if (!esRfcValido(rfcNorm)) {
+      setError('RFC inválido: 12 caracteres (persona moral) o 13 (persona física).');
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch('/api/clients', {
+      const res = await fetchApi('/api/clients', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           taxpayerRfc: rfc,
           action: 'create',
-          rfc: form.rfc,
+          rfc: rfcNorm,
           razonSocial: form.razonSocial,
           codigoPostal: form.codigoPostal,
           regimenFiscalReceptor: form.regimenFiscalReceptor,
@@ -110,8 +130,7 @@ export default function ClientsScreen() {
       if (!res.ok) throw new Error(data.error ?? 'no se pudo crear');
       setForm(EMPTY_FORM);
       setShowForm(false);
-      setLoading(true);
-      await load();
+      list.reload();
     } catch (e) {
       setError(`No se pudo crear: ${String(e)}`);
     } finally {
@@ -138,7 +157,7 @@ export default function ClientsScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/facturacion"))} />
         </HeaderLeft>
         <HeaderTitle>Clientes</HeaderTitle>
       </Header>
@@ -161,25 +180,29 @@ export default function ClientsScreen() {
         </View>
 
         {showForm ? (
-          <View className="mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <View className="relative z-10 mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
             <Text className="text-sm font-bold text-foreground">Nuevo cliente</Text>
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
-            <Combobox
-              options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
-              value={form.regimenFiscalReceptor}
-              onValueChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
-              placeholder="Régimen fiscal del receptor"
-              searchPlaceholder="Buscar régimen..."
-            />
-            <Combobox
-              options={toComboboxOptions(catalogos?.usoCfdi ?? [])}
-              value={form.usoCfdi}
-              onValueChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
-              placeholder="Uso CFDI"
-              searchPlaceholder="Buscar uso CFDI..."
-            />
+            <View className="relative z-20">
+              <Combobox
+                options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
+                value={form.regimenFiscalReceptor}
+                onValueChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
+                placeholder="Régimen fiscal del receptor"
+                searchPlaceholder="Buscar régimen..."
+              />
+            </View>
+            <View className="relative z-10">
+              <Combobox
+                options={toComboboxOptions(catalogos?.usoCfdi ?? [])}
+                value={form.usoCfdi}
+                onValueChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
+                placeholder="Uso CFDI"
+                searchPlaceholder="Buscar uso CFDI..."
+              />
+            </View>
             {field('emails', 'Emails (separados por coma)')}
             <Button onPress={create} loading={saving} textClassName="font-semibold">
               Guardar
@@ -187,9 +210,9 @@ export default function ClientsScreen() {
           </View>
         ) : null}
 
-        {error ? (
+        {error || list.error ? (
           <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">
-            {error}
+            {error ?? list.error}
           </Text>
         ) : null}
 
@@ -219,15 +242,24 @@ export default function ClientsScreen() {
           </View>
         ) : null}
 
-        {loading ? (
+        <ListToolbar
+          query={list.query}
+          onQueryChange={list.setQuery}
+          searchPlaceholder="Buscar cliente por razón social o RFC"
+          chips={[]}
+          filter={list.filter}
+          onFilterChange={list.setFilter}
+        />
+
+        {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
-        ) : clients.length === 0 ? (
+        ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            Todavía no tienes clientes. Agrega el primero.
+            {list.query ? 'Sin resultados para tu búsqueda.' : 'Todavía no tienes clientes. Agrega el primero.'}
           </Text>
         ) : (
           <View className="gap-3">
-            {clients.map((c) => (
+            {list.items.map((c) => (
               <View key={c.id} className="rounded-2xl border border-border bg-card p-4">
                 <Text className="text-[15px] font-bold text-foreground">{c.razonSocial}</Text>
                 <Text variant="muted" className="mt-1 text-sm">
@@ -238,6 +270,7 @@ export default function ClientsScreen() {
                 ) : null}
               </View>
             ))}
+            <ShowMoreButton hasMore={list.hasMore} onLoadMore={list.loadMore} />
           </View>
         )}
       </View>

@@ -20,6 +20,25 @@ export interface FielInfo {
   /** Legal name (razón social / nombre) from the certificate's CN, if present. */
   razonSocial: string | null;
   isValid: boolean;
+  /** Fecha de vencimiento del certificado (ISO-8601), si parseable. */
+  validTo: string | null;
+}
+
+/**
+ * Extrae la fecha de vencimiento del certificado X.509 (notAfter) como
+ * ISO-8601. Se usa para notificar la expiración de la e-firma/CSD sin abrir
+ * la llave privada (el `.cer` es público). Null cuando el cert no la expone.
+ */
+export function extractValidTo(certPem: string): string | null {
+  try {
+    const cert = new X509Certificate(certPem);
+    const raw = cert.validTo;
+    if (!raw) return null;
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  } catch {
+    return null;
+  }
 }
 
 export interface InspectedFiel {
@@ -67,6 +86,7 @@ export function inspectFiel(
       pem,
       razonSocial: extractRazonSocial(pem),
       isValid: true,
+      validTo: extractValidTo(pem),
     },
   };
 }

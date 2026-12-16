@@ -9,10 +9,15 @@
  * (surviving MCP restarts) is a follow-up.
  */
 
+import type { Keychain } from "../keychain/keychain.js";
+
 export interface AuthSession {
   idToken: string;
   refreshToken: string;
 }
+
+/** Clave del keychain donde se persiste la sesión (sobrevive reinicios). */
+export const SESSION_KEY = "auth-session";
 
 /** Base64url-decode a JWT payload and read its `exp` (Unix seconds). */
 function idTokenExp(idToken: string): number | null {
@@ -84,6 +89,43 @@ export class SessionStore {
 
   get idToken(): string | null {
     return this.session?.idToken ?? null;
+  }
+
+  /**
+   * Persiste la sesión en el keychain del SO (cifrada en reposo, igual que la
+   * contraseña de la FIEL) para sobrevivir reinicios del MCP. Best-effort: sin
+   * keyring disponible, la sesión queda solo en memoria.
+   */
+  async persist(keychain: Keychain): Promise<void> {
+    if (!this.session) return;
+    try {
+      await keychain.set(SESSION_KEY, JSON.stringify(this.session));
+    } catch {
+      // keychain no disponible → solo memoria (re-login en el próximo arranque)
+    }
+  }
+
+  /** Carga la sesión persistida del keychain, si existe y es válida. */
+  async load(keychain: Keychain): Promise<void> {
+    try {
+      const raw = await keychain.get(SESSION_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<AuthSession>;
+      if (parsed.idToken && parsed.refreshToken) {
+        this.session = { idToken: parsed.idToken, refreshToken: parsed.refreshToken };
+      }
+    } catch {
+      // keychain no disponible o datos corruptos → sesión en memoria vacía
+    }
+  }
+
+  /** Borra la sesión persistida (logout). */
+  async clearPersisted(keychain: Keychain): Promise<void> {
+    try {
+      await keychain.delete(SESSION_KEY);
+    } catch {
+      // best-effort
+    }
   }
 
   /** Returns a non-expired idToken, refreshing via the refresh token as needed. */

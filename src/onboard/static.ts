@@ -41,6 +41,10 @@ export function resolveDistFile(urlPath: string): string | null {
   if (pathname === "/") return "index.html";
   const clean = pathname.replace(/^\/+/, "");
   if (clean === "") return "index.html";
+  // Las rutas /api/* (GET) son endpoints del MCP, no archivos estáticos: no
+  // deben caer al fallback SPA (index.html), que rompería el JSON.parse del
+  // cliente con HTML. Devolver null deja que el handler de ruta responda.
+  if (clean.startsWith("api/")) return null;
   // Con extensión → archivo tal cual (_expo/static/...); sin extensión → .html
   // (rutas del router: /login → login.html).
   return extname(clean) ? clean : `${clean}.html`;

@@ -6,7 +6,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { inspectFiel } from "../fiel/fiel.js";
+import { inspectFiel, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { bundledWebappDist } from "../webappDist.js";
 import { resolveWebappDist } from "../ota/resolveDist.js";
@@ -18,7 +18,12 @@ import {
   defaultDownloadsDir,
   defaultIndexFile,
 } from "../fin/cfdiIndex.js";
+import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
+import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates } from "../fin/clientCandidates.js";
+import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "../config.js";
+import type { AutoDownloadController } from "../handlers.js";
+import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
 import { buildFacturaPdf } from "../sat/emision/pdf.js";
@@ -323,7 +328,7 @@ function readWebappPort(): number {
   }
 }
 
-export function startOnboardServer(
+export async function startOnboardServer(
   store: FielStore,
   session: SessionStore = new SessionStore(),
   onAuth: (s: AuthSession) => void = () => {},
@@ -331,7 +336,12 @@ export function startOnboardServer(
   onFielLoaded: () => void = () => {},
   cifrado?: CifradoBinario,
   onPremiumUnlocked?: (rfc: string) => void | Promise<void>,
+  autoDownload?: AutoDownloadController,
 ): Promise<{ server: Server; url: string }> {
+  // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
+  // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
+  await session.load(keychain);
+
   return new Promise((resolve) => {
     // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
     // ya está aislado por Host + Origin + session).
@@ -344,6 +354,17 @@ export function startOnboardServer(
         const send = (status: number, body: unknown) => {
           res.writeHead(status, { "content-type": "application/json" });
           res.end(JSON.stringify(body));
+        };
+
+        // idToken fresco (refresca vía refresh token si expiró) para las rutas
+        // que reenvían al backend. Sin sesión o refresh fallido → 401.
+        const requireFreshIdToken = async (): Promise<string | null> => {
+          const fresh = await session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey);
+          if (!fresh) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return null;
+          }
+          return fresh;
         };
 
         // Only accept loopback Host headers — rejects DNS-rebinding (a malicious
@@ -374,10 +395,15 @@ export function startOnboardServer(
           }
           const rfcs = await store.list();
           const efirmas = await Promise.all(
-            rfcs.map(async (rfc) => ({
-              rfc,
-              hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
-            })),
+            rfcs.map(async (rfc) => {
+              const creds = await store.load(rfc, "fiel");
+              return {
+                rfc,
+                razonSocial: creds ? extractRazonSocial(creds.certPem) : null,
+                validTo: creds ? extractValidTo(creds.certPem) : null,
+                hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
+              };
+            }),
           );
           send(200, { efirmas });
           return;
@@ -414,6 +440,9 @@ export function startOnboardServer(
             }
             const s = { idToken, refreshToken };
             session.set(s);
+            // Persiste en el keychain para sobrevivir reinicios del MCP
+            // (best-effort: sin keyring, la sesión queda solo en memoria).
+            await session.persist(keychain);
             onAuth(s);
             send(200, { ok: true });
           } catch (err) {
@@ -455,14 +484,17 @@ export function startOnboardServer(
             // Vincular el taxpayer en el backend (best-effort) para que las
             // features (gastos, deducciones, recordatorios) encuentren el
             // registro. Un fallo acá no bloquea el alta de la e-firma.
-            void fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${session.idToken}`,
-              },
-              body: JSON.stringify({ rfc: info.rfc, razonSocial: info.razonSocial ?? undefined }),
-            }).catch(() => {});
+            const linkToken = await session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey);
+            if (linkToken) {
+              void fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${linkToken}`,
+                },
+                body: JSON.stringify({ rfc: info.rfc, razonSocial: info.razonSocial ?? undefined }),
+              }).catch(() => {});
+            }
             // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is
             // unavailable (instead of a silent "success" that breaks signing).
@@ -474,7 +506,7 @@ export function startOnboardServer(
               passwordPersisted = false;
               keychainError = (err as Error).message;
             }
-            send(200, { ok: true, rfc: info.rfc, tipo: credTipo, passwordPersisted, keychainError });
+            send(200, { ok: true, rfc: info.rfc, razonSocial: info.razonSocial, validTo: info.validTo, tipo: credTipo, passwordPersisted, keychainError });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
@@ -543,17 +575,15 @@ export function startOnboardServer(
         // Proxy del catálogo de clientes al backend (gateway dual). La webapp le
         // pega acá (same-origin) y el MCP reenvía con el ID token guardado.
         if (req.method === "POST" && req.url === "/api/clients") {
-          if (!session.idToken) {
-            send(401, { ok: false, error: "inicia sesión primero (Google)" });
-            return;
-          }
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           try {
             const raw = await readBody(req);
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/clients`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                authorization: `Bearer ${session.idToken}`,
+                authorization: `Bearer ${idToken}`,
               },
               body: raw,
             });
@@ -570,17 +600,15 @@ export function startOnboardServer(
         // `POST /api/v1/mcp/taxpayer/link` con el ID token. Captura RFC + razón
         // social + C.P. + régimen fiscal (cualquier contribuyente PF).
         if (req.method === "POST" && req.url === "/api/taxpayer-link") {
-          if (!session.idToken) {
-            send(401, { ok: false, error: "inicia sesión primero (Google)" });
-            return;
-          }
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           try {
             const raw = await readBody(req);
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                authorization: `Bearer ${session.idToken}`,
+                authorization: `Bearer ${idToken}`,
               },
               body: raw,
             });
@@ -627,17 +655,15 @@ export function startOnboardServer(
         // Proxy del resumen anual de deducciones (premium) al backend. La webapp
         // le pega acá (same-origin) y el MCP reenvía con el ID token.
         if (req.method === "POST" && req.url === "/api/deducciones-anual") {
-          if (!session.idToken) {
-            send(401, { ok: false, error: "inicia sesión primero (Google)" });
-            return;
-          }
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           try {
             const raw = await readBody(req);
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/deducciones-anual`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                authorization: `Bearer ${session.idToken}`,
+                authorization: `Bearer ${idToken}`,
               },
               body: raw,
             });
@@ -652,17 +678,15 @@ export function startOnboardServer(
         // Proxy del catálogo de gastos del receptor al backend (FEP #204 T3).
         // La webapp le pega acá (same-origin) y el MCP reenvía con el ID token.
         if (req.method === "POST" && req.url === "/api/gastos") {
-          if (!session.idToken) {
-            send(401, { ok: false, error: "inicia sesión primero (Google)" });
-            return;
-          }
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           try {
             const raw = await readBody(req);
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/gastos`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
-                authorization: `Bearer ${session.idToken}`,
+                authorization: `Bearer ${idToken}`,
               },
               body: raw,
             });
@@ -677,8 +701,10 @@ export function startOnboardServer(
         // Proxy del listado de recordatorios del receptor al backend (FEP #204 T8).
         // La webapp le pega acá (same-origin) y el MCP reenvía con el ID token.
         if (req.method === "POST" && req.url === "/api/reminders") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           const result = await remindersRoute({
-            idToken: session.idToken,
+            idToken,
             limiterAllow: () => remindersLimiter.allow(),
             readBody: () => readBody(req),
             forward: async (idToken, body) => {
@@ -759,7 +785,7 @@ export function startOnboardServer(
               stamp: makeStampViaBackend({
                 baseUrl: API_BASE_URL,
                 taxpayerRfc: body.emisorRfc,
-                getAuthToken: async () => session.idToken,
+                getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
               }),
               emitidosStore: new FileEmitidosStore(undefined, cifrado),
             });
@@ -802,7 +828,7 @@ export function startOnboardServer(
                   },
                   {
                     uploadBaseUrl: API_BASE_URL,
-                    getAuthToken: async () => session.idToken,
+                    getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
                   },
                 );
                 emailStatus = emailResult.emailStatus;
@@ -832,10 +858,12 @@ export function startOnboardServer(
         // e-firma (FIEL) local y el backend verifica + otorga premium. La `.key`
         // nunca sale de la máquina: solo viaja la firma + el `.cer` (público).
         if (req.method === "POST" && req.url === "/api/premium-unlock") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           const fielProvider = new KeychainFielProvider(store, keychain);
           let unlockedRfc: string | null = null;
           const result = await premiumUnlockRoute({
-            idToken: session.idToken,
+            idToken,
             limiterAllow: () => premiumLimiter.allow(),
             readBody: () => readBody(req),
             unlock: (rfc) => {
@@ -844,7 +872,7 @@ export function startOnboardServer(
                 getNonce: async () => {
                   const res = await fetch(`${API_BASE_URL}/api/v1/mcp/efirma-reto`, {
                     method: "POST",
-                    headers: { authorization: `Bearer ${session.idToken}` },
+                    headers: { authorization: `Bearer ${idToken}` },
                   });
                   if (!res.ok) return { ok: false, status: res.status };
                   const body = (await res.json()) as { nonce: string };
@@ -857,7 +885,7 @@ export function startOnboardServer(
                     method: "POST",
                     headers: {
                       "content-type": "application/json",
-                      authorization: `Bearer ${session.idToken}`,
+                      authorization: `Bearer ${idToken}`,
                     },
                     body: JSON.stringify({ nonce, firmaBase64, cerBase64 }),
                   });
@@ -872,6 +900,178 @@ export function startOnboardServer(
           // backend ya tiene el RFC vinculado vía `runDownloadJob`.
           if (result.status >= 200 && result.status < 300 && onPremiumUnlocked && unlockedRfc) {
             void Promise.resolve(onPremiumUnlocked(unlockedRfc)).catch(() => {});
+          }
+          return;
+        }
+
+        // Perfil fiscal legible (S3): el MCP reenvía al backend `/api/v1/mcp/profile`
+        // (readRaw, por uid) y devuelve los taxpayers vinculados con razón social,
+        // regimen(es) y C.P.
+        if (req.method === "POST" && req.url === "/api/profile") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
+          try {
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/profile`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${idToken}` },
+              body: JSON.stringify({}),
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Métricas financieras (S5): el MCP reenvía al backend
+        // `/api/v1/mcp/financials` con el RFC del taxpayer activo. El backend
+        // materializa; la webapp solo lee.
+        if (req.method === "POST" && req.url === "/api/financials") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/financials`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${idToken}`,
+              },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // CFDI list/search local (S6): metadata del índice local (sin backend).
+        if (req.method === "POST" && req.url === "/api/cfdi") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { query = "", limit = 100, rfc } = JSON.parse(await readBody(req)) as {
+              query?: string;
+              limit?: number;
+              rfc?: string;
+            };
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            let entries = await index.entries();
+            // Filtrar por el RFC activo (emisor o receptor): sin él, el listado
+            // mezclaría los CFDI de TODOS los contribuyentes descargados en la
+            // máquina (issue: el selector mostraba facturas del RFC equivocado).
+            const activeRfc = (rfc ?? "").trim().toUpperCase();
+            if (activeRfc) {
+              entries = entries.filter(
+                (e) => e.emisorRfc.toUpperCase() === activeRfc || e.receptorRfc.toUpperCase() === activeRfc,
+              );
+            }
+            const results = searchEntries(entries, query, limit);
+            send(200, { count: results.length, cfdis: results });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // CFDI detail local (S6): XML crudo del zip puntual (sin backend).
+        if (req.method === "POST" && req.url === "/api/cfdi-detail") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { uuid } = JSON.parse(await readBody(req)) as { uuid: string };
+            if (!uuid) {
+              send(400, { ok: false, error: "uuid es requerido" });
+              return;
+            }
+            const index = new CfdiIndexStore({
+              downloadsDir: defaultDownloadsDir(),
+              indexFile: defaultIndexFile(),
+              cifrado,
+            });
+            const entries = await index.entries();
+            const entry = entries.find((e) => e.uuid === uuid);
+            if (!entry) {
+              send(404, { ok: false, error: `CFDI no encontrado: ${uuid}` });
+              return;
+            }
+            const xml = await readCfdiXml(defaultDownloadsDir(), entry, cifrado);
+            // Parsear el CFDI para exponer los campos/valores al detalle (no
+            // solo XML crudo). Si el parseo falla, se devuelve el XML crudo y
+            // el detalle degrada a texto.
+            let data: unknown = null;
+            try {
+              data = parseCfdiXml(xml);
+            } catch {
+              data = null;
+            }
+            send(200, { entry, xml, data });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Notificaciones (S7): expiración e-firma/CSD + estado auto-descarga/sync.
+        if (req.method === "GET" && req.url === "/api/notifications") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const result = await buildNotifications({
+              store,
+              autoDownload: readAutoDownloadSettings(),
+              downloadsDir: defaultDownloadsDir(),
+            });
+            send(200, result);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Auto-descarga (GET read / POST update). El POST persiste la config en
+        // el archivo y re-aplica el loop (stop → start) vía el controlador.
+        if (req.url === "/api/auto-download" && (req.method === "GET" || req.method === "POST")) {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (req.method === "GET") {
+            send(200, { autoDownload: readAutoDownloadSettings() });
+            return;
+          }
+          try {
+            const body = JSON.parse(await readBody(req)) as {
+              rfc?: string;
+              enabled?: boolean;
+              frequencyHours?: number;
+            };
+            let settings: AutoDownloadSettings;
+            if (body.rfc !== undefined && body.enabled !== undefined) {
+              settings = setAutoDownloadEnabled(body.rfc, body.enabled === true);
+            } else if (body.frequencyHours !== undefined) {
+              settings = setAutoDownloadFrequency(Number(body.frequencyHours));
+            } else {
+              send(400, { ok: false, error: "rfc+enabled o frequencyHours requeridos" });
+              return;
+            }
+            autoDownload?.apply(settings);
+            send(200, { autoDownload: settings });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
           }
           return;
         }

@@ -1,43 +1,28 @@
-import { useEffect, useState } from 'react';
-import { View, Pressable, ActivityIndicator, ScrollView } from 'react-native';
-import { Text } from '@/components/ui/text';
-import { Input } from '@/components/ui/input';import * as DocumentPicker from 'expo-document-picker';
-import { useRouter } from 'expo-router';
-import { isLocalOrigin } from '@/lib/env';
+import { useEffect, useState } from "react";
+import { fetchApi } from "@/lib/api";
+import { View, Pressable, ActivityIndicator, ScrollView } from "react-native";
+import { Text } from "@/components/ui/text";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
+import { Header, HeaderLeft, HeaderBackButton } from "@/components/ui/header";
+import { useRouter, useLocalSearchParams } from "expo-router";
+import { useCatalogos, toComboboxOptions } from "@/lib/catalogos";
+import { isLocalOrigin } from "@/lib/env";
+import * as DocumentPicker from "expo-document-picker";
 
-// Tipos aceptados por campo (el `accept` del file picker web). `.cer`/`.crt`/`.pem`
-// son certificados; `.key`/`.pem` son llaves privadas. Se agregan MIME por
-// compatibilidad con nativo (iOS/Android usan MIME/UTI, no extensiones).
-const CERT_TYPES = [
-  '.cer', '.crt', '.pem',
-  'application/x-x509-ca-cert', 'application/pkix-cert', 'application/x-pem-file',
-];
-const KEY_TYPES = [
-  '.key', '.pem',
-  'application/x-pem-file', 'application/pkcs8',
-];
+// Tipos aceptados por campo (igual que el onboarding previo). `.cer`/`.crt`/`.pem`
+// son certificados; `.key`/`.pem` son llaves privadas.
+const CERT_TYPES = ['.cer', '.crt', '.pem', 'application/x-x509-ca-cert', 'application/pkix-cert', 'application/x-pem-file'];
+const KEY_TYPES = ['.key', '.pem', 'application/x-pem-file', 'application/pkcs8'];
 
-/** El picker web devuelve base64 como data URL (`data:...;base64,XXX`); el
- * backend (`decodeFileForFiel`) espera base64 crudo. Normaliza quitando el
- * prefijo si existe (en nativo viene crudo, sin coma). */
 function toRawBase64(b64: string): string {
   const idx = b64.indexOf(',');
   return idx >= 0 ? b64.slice(idx + 1) : b64;
 }
 
-interface EfirmaItem {
-  rfc: string;
-  hasPassword: boolean;
-}
-
-interface PasswordFieldProps {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-}
-
 /** Input de contraseña con toggle de visibilidad (ojo). */
-function PasswordField({ value, onChange, placeholder }: PasswordFieldProps) {
+function PasswordField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   const [show, setShow] = useState(false);
   return (
     <View className="relative justify-center">
@@ -48,99 +33,144 @@ function PasswordField({ value, onChange, placeholder }: PasswordFieldProps) {
         secureTextEntry={!show}
         autoCapitalize="none"
         autoCorrect={false}
-        className="w-full rounded-lg border border-border bg-card px-3 py-2.5 pr-11 text-sm text-foreground"
+        className="w-full pr-11"
       />
       <Pressable
         onPress={() => setShow((s) => !s)}
         accessibilityLabel={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}
         className="absolute right-0 top-0 h-full items-center justify-center px-3"
       >
-        {show ? <EyeOffIcon /> : <EyeIcon />}
+        <Text className="text-sm text-muted-foreground">{show ? '👁' : '🙈'}</Text>
       </Pressable>
     </View>
   );
 }
 
-function EyeIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function EyeOffIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-      <line x1="1" y1="1" x2="23" y2="23" />
-    </svg>
-  );
+interface EfirmaItem {
+  rfc: string;
+  razonSocial: string | null;
+  validTo: string | null;
+  hasPassword: boolean;
 }
 
 /**
- * Identidad Fiscal — gestión de credenciales (e-firma FIEL + CSD).
+ * Onboarding fusionado (S1) — una sola identidad fiscal: e-firma (FIEL,
+ * obligatoria) → perfil fiscal (C.P. + régimen(es)) → CSD (opcional).
  *
- * Lista las e-firmas guardadas localmente (GET /efirmas), permite agregar
- * (POST /fiel), re-ingresar la contraseña cuando el keyring no la tiene
- * (POST /refiel) y eliminar (DELETE /fiel). La contraseña va directo al MCP
- * (loopback), nunca a la nube; el MCP la guarda solo en el keyring del sistema.
+ * Reemplaza `onboard.tsx` (credenciales) + `receptor-onboard.tsx` (perfil).
+ * La gestión de credenciales vive ahora en `identidad.tsx`.
+ *
+ * Flujo:
+ *  1. Si ya hay taxpayers vinculados → redirige al dashboard (membresía, no
+ *     keychain).
+ *  2. Sin taxpayer → CTA "Comenzar".
+ *  3. Elegir una e-firma ya configurada en la máquina (keychain) o subir una
+ *     nueva → el MCP devuelve RFC + razón social (prellenan).
+ *  4. Completar C.P. + régimen(es) → POST /api/taxpayer-link.
+ *  5. CSD opcional ("¿Vas a facturar?") → subir CSD o saltar.
+ *  6. → dashboard.
  */
 export default function OnboardScreen() {
   const router = useRouter();
+  // `nuevo=1` fuerza el modo de alta (agregar otro contribuyente) aunque ya
+  // existan e-firmas: salta el redirect al dashboard y va directo al CTA.
+  const { nuevo } = useLocalSearchParams<{ nuevo?: string }>();
+  const forceAdd = nuevo === '1';
+  const { catalogos } = useCatalogos();
 
-  const [mode, setMode] = useState<'list' | 'add'>('list');
-  const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
-  const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const [step, setStep] = useState<'intro' | 'fiel' | 'perfil' | 'csd'>('intro');
+  const [loading, setLoading] = useState(!forceAdd);
 
-  // Form de alta.
-  const [tipo, setTipo] = useState<'fiel' | 'csd'>('fiel');
+  // e-firma (FIEL)
   const [cerB64, setCerB64] = useState<string | null>(null);
   const [cerName, setCerName] = useState<string | null>(null);
   const [keyB64, setKeyB64] = useState<string | null>(null);
   const [keyName, setKeyName] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // Re-ingreso de contraseña (cuando el keyring no la tiene).
-  const [relinkRfc, setRelinkRfc] = useState<string | null>(null);
-  const [relinkPassword, setRelinkPassword] = useState('');
-  const [relinking, setRelinking] = useState(false);
-  const [relinkError, setRelinkError] = useState<string | null>(null);
-  const [relinkNotice, setRelinkNotice] = useState<string | null>(null);
+  // Identidad extraída del cert
+  const [rfc, setRfc] = useState('');
+  const [razonSocial, setRazonSocial] = useState('');
 
-  // Confirmación de borrado (evita `window.confirm`, no disponible en nativo).
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  // Perfil fiscal
+  const [codigoPostal, setCodigoPostal] = useState('');
+  const [regimenes, setRegimenes] = useState<string[]>([]);
 
-  const loadEfirmas = async () => {
-    try {
-      const res = await fetch('/efirmas');
-      const body = (await res.json()) as { efirmas?: EfirmaItem[] };
-      const list = body.efirmas ?? [];
-      setEfirmas(list);
-      setMode(list.length === 0 ? 'add' : 'list');
-      setListError(null);
-    } catch (e) {
-      setListError(`No se pudo cargar: ${String(e)}`);
-    } finally {
-      setListLoading(false);
-    }
+  // CSD (opcional)
+  const [csdCerB64, setCsdCerB64] = useState<string | null>(null);
+  const [csdCerName, setCsdCerName] = useState<string | null>(null);
+  const [csdKeyB64, setCsdKeyB64] = useState<string | null>(null);
+  const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
+  const [csdPassword, setCsdPassword] = useState('');
+
+  // E-firmas ya configuradas en el keychain (para reusar, no re-subir).
+  const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
+  const [efirmasLoading, setEfirmasLoading] = useState(false);
+
+  // Arranque: si ya hay taxpayers VINCULADOS (backend) y NO es alta forzada,
+  // ir directo al dashboard. Antes usaba /efirmas (keychain), que confundía una
+  // e-firma local (credencial) con un taxpayer vinculado: en un backend limpio
+  // (emulador) había e-firma pero no taxpayer → la URL quedaba con un RFC
+  // huérfano. La membresía real sale de /api/profile (createdBy/memberIds).
+  useEffect(() => {
+    if (forceAdd) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchApi('/api/profile', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) throw new Error(`profile ${res.status}`);
+        const body = (await res.json()) as { taxpayers?: { rfc?: string | null }[] };
+        const list = body.taxpayers ?? [];
+        if (cancelled) return;
+        const firstRfc = list.find((t) => t.rfc)?.rfc ?? null;
+        if (firstRfc) {
+          router.replace({ pathname: '/dashboard', params: { rfc: firstRfc } });
+        } else {
+          setLoading(false);
+        }
+      } catch {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router, forceAdd]);
+
+  // Carga las e-firmas del keychain al entrar al paso FIEL (para reusarlas).
+  useEffect(() => {
+    if (step !== 'fiel') return;
+    let cancelled = false;
+    (async () => {
+      setEfirmasLoading(true);
+      try {
+        const res = await fetchApi('/efirmas');
+        const body = (await res.json()) as { efirmas?: EfirmaItem[] };
+        if (!cancelled) setEfirmas(body.efirmas ?? []);
+      } catch {
+        if (!cancelled) setEfirmas([]);
+      } finally {
+        if (!cancelled) setEfirmasLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [step]);
+
+  const pickExistingEfirma = (e: EfirmaItem) => {
+    setRfc(e.rfc);
+    setRazonSocial(e.razonSocial ?? '');
+    setStep('perfil');
   };
 
-  useEffect(() => {
-    // Fetch-on-mount legítimo: el setState ocurre después del `await fetch`, no
-    // en cascada síncrona. La regla react-hooks/set-state-in-effect (React 19)
-    // es agresiva con este patrón idiomático.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadEfirmas();
-  }, []);
-
-  const pickFile = async (kind: 'cer' | 'key') => {
+  const pickFile = async (kind: 'cer' | 'key', csd: boolean) => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: kind === 'cer' ? CERT_TYPES : KEY_TYPES,
@@ -151,320 +181,321 @@ export default function OnboardScreen() {
       const asset = result.assets[0];
       const b64 = asset.base64 ? toRawBase64(asset.base64) : null;
       if (kind === 'cer') {
-        setCerB64(b64);
-        setCerName(asset.name);
+        if (csd) { setCsdCerB64(b64); setCsdCerName(asset.name); } else { setCerB64(b64); setCerName(asset.name); }
       } else {
-        setKeyB64(b64);
-        setKeyName(asset.name);
+        if (csd) { setCsdKeyB64(b64); setCsdKeyName(asset.name); } else { setKeyB64(b64); setKeyName(asset.name); }
       }
-      setFormError(null);
+      setError(null);
     } catch (e) {
-      setFormError(`No se pudo leer el archivo: ${String(e)}`);
+      setError(`No se pudo leer el archivo: ${String(e)}`);
     }
   };
 
-  const submitAdd = async () => {
+  const submitFiel = async () => {
     if (!cerB64 || !keyB64) {
-      setFormError('Faltan el certificado o la llave.');
+      setError('Faltan el certificado o la llave.');
       return;
     }
     if (!isLocalOrigin() && !password) {
-      setFormError('Faltan la contraseña.');
+      setError('Falta la contraseña.');
       return;
     }
     setSubmitting(true);
-    setFormError(null);
-    setFormNotice(null);
+    setError(null);
     try {
-      const res = await fetch('/fiel', {
+      const res = await fetchApi('/fiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cerB64, keyB64, password, tipo }),
+        body: JSON.stringify({ cerB64, keyB64, password, tipo: 'fiel' }),
       });
-      const body = (await res.json()) as {
-        ok?: boolean; rfc?: string; passwordPersisted?: boolean; keychainError?: string; error?: string;
-      };
-      if (!body.ok) {
-        throw new Error(body.error ?? 'no se pudo validar');
-      }
-      if (body.passwordPersisted === false) {
-        setFormNotice(
-          `E-firma válida · RFC ${body.rfc}. PERO no pude guardar la contraseña en el keyring (${body.keychainError ?? 'keyring no disponible'}). Reingrésala desde la lista.`,
-        );
-      }
-      // Reset + volver a la lista.
-      setCerB64(null); setCerName(null); setKeyB64(null); setKeyName(null); setPassword('');
-      setFormNotice((n) => n ?? `${tipo === 'csd' ? 'CSD' : 'e-firma'} válida · RFC ${body.rfc}.`);
-      await loadEfirmas();
+      const body = (await res.json()) as { ok?: boolean; rfc?: string; razonSocial?: string | null; error?: string };
+      if (!body.ok) throw new Error(body.error ?? 'no se pudo validar');
+      // Prefill identidad desde el cert.
+      setRfc(body.rfc ?? '');
+      setRazonSocial(body.razonSocial ?? '');
+      setStep('perfil');
     } catch (e) {
-      setFormError(`No se pudo validar: ${(e as Error).message}`);
+      setError(`No se pudo validar: ${(e as Error).message}`);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const submitRelink = async () => {
-    if (!relinkRfc) return;
-    setRelinking(true);
-    setRelinkError(null);
-    setRelinkNotice(null);
+  const submitPerfil = async () => {
+    if (!rfc) {
+      setError('No se pudo extraer el RFC del certificado.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
     try {
-      const res = await fetch('/refiel', {
+      const res = await fetchApi('/api/taxpayer-link', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc: relinkRfc, password: relinkPassword }),
+        body: JSON.stringify({
+          rfc,
+          razonSocial,
+          codigoPostal,
+          regimenesFiscales: regimenes,
+        }),
       });
-      const body = (await res.json()) as {
-        ok?: boolean; passwordPersisted?: boolean; keychainError?: string; error?: string;
-      };
-      if (!body.ok) {
-        throw new Error(body.error ?? 'no se pudo guardar');
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error ?? 'no se pudo guardar el perfil');
       }
-      if (body.passwordPersisted === false) {
-        setRelinkNotice(`Contraseña válida pero NO pude guardarla en el keyring: ${body.keychainError ?? 'keyring no disponible'}`);
-      } else {
-        setRelinkNotice(`Contraseña guardada para ${relinkRfc}.`);
-      }
-      setRelinkRfc(null);
-      setRelinkPassword('');
-      await loadEfirmas();
+      setStep('csd');
     } catch (e) {
-      setRelinkError(`No se pudo: ${(e as Error).message}`);
+      setError(`No se pudo guardar el perfil: ${(e as Error).message}`);
     } finally {
-      setRelinking(false);
+      setSubmitting(false);
     }
   };
 
-  const removeEfirma = async (rfc: string) => {
-    setDeleting(true);
-    setListError(null);
+  const submitCsd = async () => {
+    if (!csdCerB64 || !csdKeyB64) {
+      setError('Faltan el certificado o la llave del CSD.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
     try {
-      const res = await fetch('/fiel', {
-        method: 'DELETE',
+      const res = await fetchApi('/fiel', {
+        method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc }),
+        body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd' }),
       });
       const body = (await res.json()) as { ok?: boolean; error?: string };
-      if (!body.ok) {
-        throw new Error(body.error ?? 'no se pudo eliminar');
-      }
-      setDeleteTarget(null);
-      await loadEfirmas();
+      if (!body.ok) throw new Error(body.error ?? 'no se pudo validar el CSD');
+      router.replace({ pathname: '/dashboard', params: { rfc } });
     } catch (e) {
-      setListError(`No se pudo eliminar: ${(e as Error).message}`);
+      setError(`No se pudo validar el CSD: ${(e as Error).message}`);
     } finally {
-      setDeleting(false);
+      setSubmitting(false);
     }
   };
 
-  const resetAddForm = () => {
-    setTipo('fiel');
-    setCerB64(null); setCerName(null);
-    setKeyB64(null); setKeyName(null);
-    setPassword('');
-    setFormError(null);
-    setFormNotice(null);
+  const skipCsd = () => router.replace({ pathname: '/dashboard', params: { rfc } });
+
+  const regimenOptions: ComboboxOption[] = toComboboxOptions(catalogos?.regimenFiscal ?? []);
+
+  // Cancelar el alta y volver al dashboard (solo en modo "Agregar contribuyente").
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/dashboard');
   };
 
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" color="#0B57D0" />
+      </View>
+    );
+  }
+
   return (
-    <View className="flex-1 bg-background px-6 py-8">
-      <View className="w-full max-w-[440px] self-center rounded-2xl border border-border bg-card p-8 shadow-lg">
-        <View className="mb-4 h-10 w-10 items-center justify-center rounded-[10px] bg-primary">
-          <Text className="text-lg font-extrabold text-primary-foreground">F</Text>
+    <View className="flex-1 bg-background">
+      {forceAdd ? (
+        <Header variant="transparent">
+          <HeaderLeft>
+            <HeaderBackButton onPress={goBack} />
+          </HeaderLeft>
+        </Header>
+      ) : null}
+      <ScrollView
+        className="flex-1 bg-background"
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-8">
+        <View className="mb-4 h-10 w-10 items-center justify-center rounded-xl bg-primary">
+          <Text className="text-lg font-bold text-primary-foreground">F</Text>
         </View>
 
-        {mode === 'list' ? (
+        {step === 'intro' ? (
           <View className="gap-4">
-            <Text className="text-[22px] font-bold tracking-tight text-foreground">Tus e-firmas</Text>
-            <Text className="text-sm leading-relaxed text-muted-foreground">
-              Estas son las credenciales guardadas en esta máquina.
+            <Text variant="h3">Crea tu identidad fiscal</Text>
+            <Text variant="muted" className="leading-relaxed">
+              Conecta tu e-firma para descargar tus facturas del SAT y completar tu perfil fiscal.
+              Solo toma un minuto.
             </Text>
+            <Button onPress={() => setStep('fiel')} textClassName="font-semibold">
+              Comenzar
+            </Button>
+          </View>
+        ) : null}
 
-            {listLoading ? (
+        {step === 'fiel' ? (
+          <View className="gap-4">
+            <Text variant="h3">Conecta tu e-firma</Text>
+
+            {efirmasLoading ? (
               <ActivityIndicator size="small" color="#0B57D0" />
-            ) : (
-              <ScrollView className="gap-2" style={{ maxHeight: 320 }}>
+            ) : efirmas.length > 0 ? (
+              <View className="gap-2">
+                <Text variant="muted" className="text-sm font-semibold">
+                  Ya tienes e-firmas en esta máquina:
+                </Text>
                 {efirmas.map((e) => (
-                  <View key={e.rfc} className="gap-2 rounded-lg border border-border p-3">
-                    <View className="flex-row items-center justify-between">
-                      <Text className="text-[15px] font-semibold text-foreground">{e.rfc}</Text>
-                      <Text className={`text-xs font-medium ${e.hasPassword ? 'text-foreground' : 'text-destructive'}`}>
-                        {e.hasPassword ? '✓ lista para usar' : '⚠ falta la contraseña'}
-                      </Text>
-                    </View>
-
-                    {!e.hasPassword && relinkRfc !== e.rfc && (
-                      <Pressable
-                        onPress={() => { setRelinkRfc(e.rfc); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
-                        className="rounded-[8px] border border-border bg-card py-2 active:bg-accent"
-                      >
-                        <Text className="text-center text-[13px] font-semibold text-foreground">Re-ingresar contraseña</Text>
-                      </Pressable>
-                    )}
-
-                    {!e.hasPassword && relinkRfc === e.rfc && (
-                      <View className="gap-2">
-                        <PasswordField
-                          value={relinkPassword}
-                          onChange={setRelinkPassword}
-                          placeholder="Contraseña de la llave"
-                        />
-                        <View className="flex-row gap-2">
-                          <Pressable
-                            onPress={() => void submitRelink()}
-                            disabled={relinking}
-                            className="flex-1 items-center rounded-[8px] bg-primary py-2 active:bg-primary"
-                          >
-                            {relinking
-                              ? <ActivityIndicator size="small" color="#fff" />
-                              : <Text className="text-[13px] font-semibold text-primary-foreground">Guardar</Text>}
-                          </Pressable>
-                          <Pressable
-                            onPress={() => { setRelinkRfc(null); setRelinkPassword(''); }}
-                            className="items-center rounded-[8px] border border-border bg-card px-3 py-2 active:bg-accent"
-                          >
-                            <Text className="text-[13px] font-semibold text-muted-foreground">Cancelar</Text>
-                          </Pressable>
-                        </View>
-                        {relinkError ? (
-                          <Text className="text-xs text-destructive">{relinkError}</Text>
-                        ) : null}
-                        {relinkNotice ? (
-                          <Text className="text-xs text-foreground">{relinkNotice}</Text>
-                        ) : null}
-                      </View>
-                    )}
-
-                    {deleteTarget === e.rfc ? (
-                      <View className="flex-row items-center gap-2">
-                        <Text className="flex-1 text-xs text-muted-foreground">¿Eliminar {e.rfc}?</Text>
-                        <Pressable
-                          onPress={() => void removeEfirma(e.rfc)}
-                          disabled={deleting}
-                          className="items-center rounded-[8px] bg-destructive px-3 py-2 active:bg-destructive"
-                        >
-                          {deleting
-                            ? <ActivityIndicator size="small" color="#fff" />
-                            : <Text className="text-[13px] font-semibold text-primary-foreground">Sí, eliminar</Text>}
-                        </Pressable>
-                        <Pressable
-                          onPress={() => setDeleteTarget(null)}
-                          className="items-center rounded-[8px] border border-border bg-card px-3 py-2 active:bg-accent"
-                        >
-                          <Text className="text-[13px] font-semibold text-muted-foreground">No</Text>
-                        </Pressable>
-                      </View>
-                    ) : (
-                      <Pressable
-                        onPress={() => setDeleteTarget(e.rfc)}
-                        className="items-center rounded-[8px] border border-border bg-card py-2 active:bg-accent"
-                      >
-                        <Text className="text-center text-[13px] font-semibold text-destructive">Eliminar</Text>
-                      </Pressable>
-                    )}
-                  </View>
+                  <Pressable
+                    key={e.rfc}
+                    onPress={() => pickExistingEfirma(e)}
+                    className="rounded-lg border border-border bg-background px-4 py-3"
+                    accessibilityRole="button"
+                  >
+                    <Text className="text-sm font-semibold text-foreground">
+                      {e.razonSocial ?? e.rfc}
+                    </Text>
+                    <Text variant="muted" className="text-xs">
+                      {e.rfc}{e.hasPassword ? '' : ' · sin contraseña guardada'}
+                    </Text>
+                  </Pressable>
                 ))}
-              </ScrollView>
+                <View className="my-1 h-px bg-border" />
+                <Text variant="muted" className="text-sm">
+                  O sube una nueva:
+                </Text>
+              </View>
+            ) : (
+              <Text variant="muted" className="leading-relaxed">
+                Sube tu certificado (.cer) y llave privada (.key). Extraemos tu RFC y razón social
+                automáticamente.
+              </Text>
             )}
 
-            {listError ? (
-              <Text className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{listError}</Text>
-            ) : null}
-
             <Pressable
-              onPress={() => { resetAddForm(); setMode('add'); }}
-              className="items-center rounded-[10px] bg-primary py-3 active:bg-primary"
+              onPress={() => pickFile('cer', false)}
+              className="rounded-lg border border-border bg-background px-4 py-3"
+              accessibilityRole="button"
             >
-              <Text className="text-[15px] font-semibold text-primary-foreground">Agregar otra e-firma</Text>
-            </Pressable>
-
-            {efirmas.length > 0 ? (
-              <Pressable
-                onPress={() => router.replace({ pathname: '/dashboard', params: { rfc: efirmas[0].rfc } })}
-                className="items-center rounded-[10px] border border-border bg-card py-3 active:bg-accent"
-              >
-                <Text className="text-[15px] font-semibold text-foreground">Continuar</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : (
-          <View className="gap-4">
-            <Text className="text-[22px] font-bold tracking-tight text-foreground">Identidad Fiscal</Text>
-            <Text className="text-sm leading-relaxed text-muted-foreground">
-              Carga tus credenciales fiscales. La e-firma descarga tus CFDI; el CSD firma tus facturas.
-            </Text>
-
-            <View className="flex-row rounded-[10px] border border-border p-1">
-              {(['fiel', 'csd'] as const).map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => {
-                    setTipo(t);
-                    setCerB64(null); setCerName(null); setKeyB64(null); setKeyName(null);
-                  }}
-                  className={`flex-1 items-center rounded-lg py-2 ${tipo === t ? 'bg-primary' : 'bg-transparent'}`}
-                >
-                  <Text className={`text-sm font-semibold ${tipo === t ? 'text-primary-foreground' : 'text-muted-foreground'}`}>
-                    {t === 'fiel' ? 'e-firma (FIEL)' : 'CSD (firmar)'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Pressable
-              onPress={() => pickFile('cer')}
-              className="rounded-[10px] border border-border bg-card py-3 active:bg-accent"
-            >
-              <Text className="text-center text-sm font-semibold text-foreground">
+              <Text className="text-sm font-semibold text-foreground">
                 {cerName ? `Certificado: ${cerName}` : 'Subir certificado (.cer)'}
               </Text>
             </Pressable>
-
             <Pressable
-              onPress={() => pickFile('key')}
-              className="rounded-[10px] border border-border bg-card py-3 active:bg-accent"
+              onPress={() => pickFile('key', false)}
+              className="rounded-lg border border-border bg-background px-4 py-3"
+              accessibilityRole="button"
             >
-              <Text className="text-center text-sm font-semibold text-foreground">
+              <Text className="text-sm font-semibold text-foreground">
                 {keyName ? `Llave: ${keyName}` : 'Subir llave privada (.key)'}
               </Text>
             </Pressable>
+            <PasswordField value={password} onChange={setPassword} placeholder="Contraseña de la llave" />
 
-            <PasswordField
-              value={password}
-              onChange={setPassword}
-              placeholder="Contraseña de la llave"
-            />
-
-            <Pressable
-              onPress={() => void submitAdd()}
-              disabled={submitting}
-              className="items-center rounded-[10px] bg-primary py-3 active:bg-primary"
-            >
-              {submitting
-                ? <ActivityIndicator size="small" color="#fff" />
-                : <Text className="text-[15px] font-semibold text-primary-foreground">Guardar e-firma</Text>}
-            </Pressable>
-
-            {formError ? (
-              <Text className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{formError}</Text>
-            ) : null}
-            {formNotice ? (
-              <Text className="rounded-lg bg-secondary p-3 text-sm text-foreground">{formNotice}</Text>
-            ) : null}
-
-            <Pressable
-              onPress={() => { setMode('list'); setFormError(null); setFormNotice(null); }}
-              className="items-center rounded-[10px] border border-border bg-card py-3 active:bg-accent"
-            >
-              <Text className="text-[15px] font-semibold text-muted-foreground">← Volver a la lista</Text>
-            </Pressable>
+            <Button onPress={submitFiel} loading={submitting} textClassName="font-semibold">
+              Continuar
+            </Button>
           </View>
-        )}
+        ) : null}
 
-        <Text className="mt-4 text-xs leading-relaxed text-muted-foreground">
-          La contraseña se guarda solo en el keyring del sistema para firmar. Nunca se sube ni sale de esta máquina.
+        {step === 'perfil' ? (
+          // z-index: eleva todo el paso sobre el texto del keyring (sibling de
+          // este contenedor); el wrapper del régimen ya eleva sobre el botón.
+          <View className="relative z-10 gap-4">
+            <Text variant="h3">Tu perfil fiscal</Text>
+            <Text variant="muted" className="leading-relaxed">
+              Estos datos son del contribuyente y viven junto con tu identidad. Los usamos al facturar.
+            </Text>
+
+            <View>
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">RFC</Text>
+              <Text className="rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground">
+                {rfc || '—'}
+              </Text>
+            </View>
+
+            <View>
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">Razón social / nombre</Text>
+              <Input value={razonSocial} onChangeText={setRazonSocial} placeholder="Razón social" autoCapitalize="words" autoCorrect={false} />
+            </View>
+
+            <View>
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">Código postal</Text>
+              <Input value={codigoPostal} onChangeText={(t) => setCodigoPostal(t.replace(/\D/g, ''))} placeholder="C.P. (5 dígitos)" keyboardType="number-pad" maxLength={5} />
+            </View>
+
+            {/* z-index: el dropdown flota sobre el botón "Continuar" siguiente. */}
+            <View className="relative z-10">
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen(es) fiscal(es)</Text>
+              <Combobox
+                options={regimenOptions}
+                multiple
+                selectedValues={regimenes}
+                onSelectedValuesChange={setRegimenes}
+                placeholder="Selecciona tu régimen"
+                searchPlaceholder="Buscar régimen..."
+                emptyText="Sin resultados"
+              />
+            </View>
+
+            <Button onPress={submitPerfil} loading={submitting} textClassName="font-semibold">
+              Continuar
+            </Button>
+          </View>
+        ) : null}
+
+        {step === 'csd' ? (
+          <View className="gap-4">
+            <Text variant="h3">¿Vas a facturar?</Text>
+            <Text variant="muted" className="leading-relaxed">
+              El CSD (Certificado de Sello Digital) te permite emitir facturas. Es opcional — puedes
+              agregarlo después desde Identidad fiscal.
+            </Text>
+
+            {!csdCerB64 && !csdKeyB64 ? (
+              <View className="gap-3">
+                <Pressable
+                  onPress={() => pickFile('cer', true)}
+                  className="rounded-lg border border-border bg-background px-4 py-3"
+                  accessibilityRole="button"
+                >
+                  <Text className="text-sm font-semibold text-foreground">
+                    {csdCerName ? `Certificado CSD: ${csdCerName}` : 'Subir certificado CSD (.cer)'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => pickFile('key', true)}
+                  className="rounded-lg border border-border bg-background px-4 py-3"
+                  accessibilityRole="button"
+                >
+                  <Text className="text-sm font-semibold text-foreground">
+                    {csdKeyName ? `Llave CSD: ${csdKeyName}` : 'Subir llave CSD (.key)'}
+                  </Text>
+                </Pressable>
+                <PasswordField value={csdPassword} onChange={setCsdPassword} placeholder="Contraseña del CSD" />
+                <Button onPress={submitCsd} loading={submitting} textClassName="font-semibold">
+                  Guardar CSD y continuar
+                </Button>
+                <Button variant="outline" onPress={skipCsd} textClassName="font-semibold">
+                  Saltar por ahora
+                </Button>
+              </View>
+            ) : (
+              <View className="gap-3">
+                <PasswordField value={csdPassword} onChange={setCsdPassword} placeholder="Contraseña del CSD" />
+                <Button onPress={submitCsd} loading={submitting} textClassName="font-semibold">
+                  Guardar CSD y continuar
+                </Button>
+                <Button variant="outline" onPress={skipCsd} textClassName="font-semibold">
+                  Saltar por ahora
+                </Button>
+              </View>
+            )}
+          </View>
+        ) : null}
+
+        {error ? (
+          <Text variant="small" className="mt-4 rounded-lg bg-destructive/10 p-3 text-destructive">
+            {error}
+          </Text>
+        ) : null}
+
+        <Text variant="muted" className="mt-4 text-xs leading-relaxed">
+          La contraseña se guarda solo en el keyring del sistema para firmar. Nunca se sube ni sale de
+          esta máquina.
         </Text>
       </View>
+      </ScrollView>
     </View>
   );
 }

@@ -45,6 +45,11 @@ describe("resolveDistFile", () => {
     expect(resolveDistFile("/a/../b")).toBeNull();
     expect(resolveDistFile("/x/\0/y")).toBeNull();
   });
+
+  it("rechaza rutas /api/* (endpoints, no archivos estáticos)", () => {
+    expect(resolveDistFile("/api/notifications")).toBeNull();
+    expect(resolveDistFile("/api/profile")).toBeNull();
+  });
 });
 
 describe("tryServeStatic", () => {

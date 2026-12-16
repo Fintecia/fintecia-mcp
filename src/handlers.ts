@@ -10,7 +10,8 @@ import {
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
 import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
 import { createAutoDownloadTrigger } from "./sat/autoDownloadTrigger.js";
-import { readAutoDownloadConfig, startAutoDownload } from "./sat/autoDownload.js";
+import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "./config.js";
+import { startAutoDownload, type AutoDownloadLoop } from "./sat/autoDownload.js";
 import type { CifradoBinario } from "./sat/cifrado.js";
 import {
   InMemoryFielProvider,
@@ -110,6 +111,8 @@ export interface HandlerDeps {
   emitidosStore?: EmitidosStore;
   /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
   idempotencyStore?: IdempotencyStore;
+  /** Controlador de la auto-descarga (seteado por createRuntime tras crearlo). */
+  autoDownload?: AutoDownloadController;
 }
 
 function stub(name: string): ToolHandler {
@@ -405,6 +408,27 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("fintecia_profile", async () => {
     return json(await readClient.readRaw("/api/v1/mcp/profile"));
+  });
+
+  handlers.set("fintecia_auto_download", async (input) => {
+    const controller = deps.autoDownload;
+    if (!controller) {
+      return json({ ok: false, error: "auto-descarga no disponible" });
+    }
+    // SET frecuencia global.
+    if (input.frequencyHours !== undefined && input.rfc === undefined) {
+      const settings = setAutoDownloadFrequency(Number(input.frequencyHours));
+      controller.apply(settings);
+      return json({ ok: true, autoDownload: settings });
+    }
+    // SET enabled para un RFC.
+    if (input.rfc !== undefined && input.enabled !== undefined) {
+      const settings = setAutoDownloadEnabled(String(input.rfc), input.enabled === true);
+      controller.apply(settings);
+      return json({ ok: true, autoDownload: settings });
+    }
+    // GET: devuelve los settings actuales.
+    return json({ ok: true, autoDownload: controller.getSettings() });
   });
 
   handlers.set("fintecia_tax_summary", async (input) => {
@@ -772,27 +796,56 @@ async function uploadBatch(
 }
 
 /**
- * Arranca la auto-descarga opt-in (mcp #21) si está habilitada. El trigger
- * (autoDownloadTrigger.ts) invoca `runDownloadJob` — la descarga real, con la
- * e-firma local. Un fallo se reporta por telemetry sin detener el loop.
+ * Controlador de la auto-descarga opt-in (mcp #21): mantiene un handle mutable
+ * del loop para que el runtime pueda arrancarlo/detenerlo cuando la config
+ * cambia (UI o tool). El trigger (autoDownloadTrigger.ts) invoca
+ * `runDownloadJob` — la descarga real, con la e-firma local. Un fallo se
+ * reporta por telemetry sin detener el loop.
  */
-export function startAutoDownloadIfEnabled(
+export interface AutoDownloadController {
+  getSettings(): AutoDownloadSettings;
+  apply(settings: AutoDownloadSettings): AutoDownloadSettings;
+  stop(): void;
+}
+
+export function createAutoDownloadController(
   deps: HandlerDeps,
   opts: { daysBack?: number } = {},
-): void {
-  const config = readAutoDownloadConfig();
-  if (!config.enabled) {
-    return;
-  }
-  const jobStore = deps.jobStore ?? new InMemoryJobStore();
-  const trigger = createAutoDownloadTrigger(
-    deps,
-    (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-    opts,
-  );
-  startAutoDownload(config, trigger, {
-    onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }),
-  });
+): AutoDownloadController {
+  let loop: AutoDownloadLoop | null = null;
+  let settings: AutoDownloadSettings = readAutoDownloadSettings();
+
+  const apply = (next: AutoDownloadSettings): AutoDownloadSettings => {
+    loop?.stop();
+    loop = null;
+    settings = next;
+    if (settings.enabledRfcs.length > 0) {
+      const jobStore = deps.jobStore ?? new InMemoryJobStore();
+      const trigger = createAutoDownloadTrigger(
+        deps,
+        (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
+        { ...opts, enabledRfcs: new Set(settings.enabledRfcs) },
+      );
+      loop = startAutoDownload(
+        { enabled: true, frequencyHours: settings.frequencyHours },
+        trigger,
+        { onError: (err) => deps.emit?.("auto_download_error", { error: String(err) }) },
+      );
+    }
+    return settings;
+  };
+
+  // Arranque inicial según la config persistida (sin RFC habilitados → sin loop).
+  apply(settings);
+
+  return {
+    getSettings: () => settings,
+    apply,
+    stop: () => {
+      loop?.stop();
+      loop = null;
+    },
+  };
 }
 
 /**

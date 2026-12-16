@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
@@ -31,7 +32,7 @@ export default function PremiumScreen() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/premium-unlock', {
+      const res = await fetchApi('/api/premium-unlock', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ rfc: rfcNorm }),
@@ -57,7 +58,7 @@ export default function PremiumScreen() {
     <View className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/dashboard"))} />
         </HeaderLeft>
         <HeaderTitle>Premium</HeaderTitle>
       </Header>

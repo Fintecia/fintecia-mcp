@@ -36,6 +36,8 @@ export type RunDownload = (
 export interface AutoDownloadTriggerOptions {
   /** Ventana hacia atrás en días (default 7). */
   daysBack?: number;
+  /** Solo descarga estos RFC (filtro por config). Sin set, descarga todos. */
+  enabledRfcs?: ReadonlySet<string>;
 }
 
 export function createAutoDownloadTrigger(
@@ -44,6 +46,7 @@ export function createAutoDownloadTrigger(
   opts: AutoDownloadTriggerOptions = {},
 ): () => Promise<void> {
   const daysBack = opts.daysBack ?? 7;
+  const enabledRfcs = opts.enabledRfcs;
   return async () => {
     const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
     if (!idToken) return;
@@ -59,6 +62,8 @@ export function createAutoDownloadTrigger(
 
     for (const { rfc, hasPassword } of efirmas) {
       if (!hasPassword) continue;
+      // Filtro por RFC habilitado (config per-RFC). Sin set, descarga todos.
+      if (enabledRfcs && !enabledRfcs.has(rfc.toUpperCase())) continue;
       const material = await fielProvider.load(rfc).catch(() => null);
       if (!material) continue;
 

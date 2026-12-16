@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { fetchApi } from '@/lib/api';
 import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Combobox } from '@/components/ui/combobox';
 import { Button } from '@/components/ui/button';
@@ -10,7 +12,8 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/component
 import { Price } from '@/components/ui/price';
 import { ConceptoSearch } from '@/components/ConceptoSearch';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
-import { esMontoPositivo } from '../lib/validar-factura';
+import { useProfile } from '@/lib/profile';
+import { esMontoPositivo } from '@/lib/validar-factura';
 
 interface Client {
   id: string;
@@ -22,10 +25,19 @@ interface Client {
   emails: string[];
 }
 
-type IvaTipo = '16' | '0' | 'exento';
+type IvaTipo = '16' | '8' | '0' | 'exento';
+
+/** Tasa IVA por tipo (fracción): 16% general, 8% frontera, 0% tasa cero, exento. */
+const IVA_TASA: Record<IvaTipo, number | null> = {
+  '16': 0.16,
+  '8': 0.08,
+  '0': 0,
+  'exento': null,
+};
 
 const IVA_OPCIONES: { key: IvaTipo; label: string }[] = [
   { key: '16', label: 'IVA 16%' },
+  { key: '8', label: 'IVA 8% (frontera)' },
   { key: '0', label: 'IVA 0%' },
   { key: 'exento', label: 'Exento' },
 ];
@@ -58,16 +70,35 @@ function nuevoConcepto(): ConceptoLine {
  * (colapsables, uno abierto a la vez). POSTea a /api/emitir.
  */
 export default function EmitirScreen() {
-  const { rfc } = useLocalSearchParams<{ rfc: string }>();
+  const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
   const { catalogos } = useCatalogos();
+  const { profile } = useProfile(rfc);
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [regimen, setRegimen] = useState('612');
-  const [lugarExpedicion, setLugarExpedicion] = useState('97000');
+  // Régimen(es) y C.P. salen del perfil fiscal del taxpayer (S4), no de
+  // hardcodes. El primario preselecciona; si hay varios se puede elegir.
+  const regimenes = useMemo(() => {
+    if (profile?.regimenesFiscales?.length) return profile.regimenesFiscales;
+    return profile?.regimenFiscal ? [profile.regimenFiscal] : [];
+  }, [profile]);
+
+  const [regimen, setRegimen] = useState<string>('');
+  const [lugarExpedicion, setLugarExpedicion] = useState('');
   const [clientId, setClientId] = useState<string | null>(null);
+
+  // Efectivo = override del usuario si lo cambió; si no, el primario del perfil.
+  const regimenEfectivo = regimen || regimenes[0] || '';
+  const lugarEfectivo = lugarExpedicion || profile?.codigoPostal || '';
+
+  // Opciones de régimen del emisor = los regimenes configurados en el perfil,
+  // con su descripción desde el catálogo SAT (S4: elegir, no ingresar).
+  const regimenOptions = regimenes.map((clave) => {
+    const desc = catalogos?.regimenFiscal.find((o) => o.clave === clave)?.descripcion;
+    return { value: clave, label: desc ? `${clave} · ${desc}` : clave };
+  });
 
   const [conceptos, setConceptos] = useState<ConceptoLine[]>([nuevoConcepto()]);
   const [openConceptId, setOpenConceptId] = useState<string | null>('c1');
@@ -81,7 +112,7 @@ export default function EmitirScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/clients', {
+        const res = await fetchApi('/api/clients', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ taxpayerRfc: rfc, action: 'list' }),
@@ -120,7 +151,7 @@ export default function EmitirScreen() {
     const ok = esMontoPositivo(c.cantidad) && esMontoPositivo(c.valorUnitario);
     const base = ok ? cantidadNum * valorNum : 0;
     const isExento = c.ivaTipo === 'exento';
-    const tasa = c.ivaTipo === '16' ? 0.16 : c.ivaTipo === '0' ? 0 : null;
+    const tasa = IVA_TASA[c.ivaTipo];
     const iva = isExento ? 0 : base * (tasa ?? 0);
     return { c, base, iva, isExento, tasa };
   });
@@ -151,12 +182,12 @@ export default function EmitirScreen() {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch('/api/emitir', {
+      const res = await fetchApi('/api/emitir', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           emisorRfc: rfc,
-          emisorRegimenFiscal: regimen,
+          emisorRegimenFiscal: regimenEfectivo,
           receptor: {
             rfc: selected.rfc,
             nombre: selected.razonSocial,
@@ -187,7 +218,7 @@ export default function EmitirScreen() {
           metodoPago: 'PUE',
           moneda: 'MXN',
           exportacion: '01',
-          lugarExpedicion,
+          lugarExpedicion: lugarEfectivo,
         }),
       });
       const data = await res.json();
@@ -204,7 +235,7 @@ export default function EmitirScreen() {
     <ScrollView className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
-          <HeaderBackButton label="←" onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} />
+          <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace('/facturacion'))} />
         </HeaderLeft>
         <HeaderTitle>Facturar</HeaderTitle>
       </Header>
@@ -242,28 +273,34 @@ export default function EmitirScreen() {
           </View>
         ) : (
           <View className="gap-4">
+            {/* z-index escalonado (Emisor > Receptor > Conceptos > Total): los
+                dropdowns (popup) de arriba flotan sobre las cards de abajo. El
+                Collapsible de conceptos crea un stacking context (animación
+                reanimated), por eso no alcanza con `z-50` solo en el Combobox. */}
             {/* Emisor */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-40 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Emisor</Text>
               <View>
                 <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
                 <Combobox
-                  options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
-                  value={regimen}
+                  options={regimenOptions}
+                  value={regimenEfectivo}
                   onValueChange={setRegimen}
-                  placeholder="Régimen fiscal emisor"
+                  placeholder={
+                    regimenOptions.length > 0 ? 'Elige uno de tus regimenes' : 'Sin regimenes configurados'
+                  }
                   searchPlaceholder="Buscar régimen..."
                 />
               </View>
               <Input
-                value={lugarExpedicion}
+                value={lugarEfectivo}
                 onChangeText={setLugarExpedicion}
                 placeholder="C.P. lugar expedición"
               />
             </View>
 
             {/* Receptor */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-30 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Receptor</Text>
               {loading ? (
                 <ActivityIndicator size="small" color="#0B57D0" />
@@ -272,28 +309,22 @@ export default function EmitirScreen() {
                   No tienes clientes. Agrégalos antes de facturar.
                 </Text>
               ) : (
-                <View className="gap-2">
-                  {clients.map((c) => (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => setClientId(c.id)}
-                      className={`rounded-xl border px-4 py-3 ${
-                        clientId === c.id ? 'border-primary bg-accent' : 'border-border bg-card'
-                      }`}
-                      accessibilityRole="button"
-                    >
-                      <Text className="text-sm font-semibold text-foreground">{c.razonSocial}</Text>
-                      <Text variant="muted" className="text-xs">
-                        {c.rfc} · {c.usoCfdi}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
+                <Combobox
+                  options={clients.map((c) => ({
+                    value: c.id,
+                    label: `${c.razonSocial} · ${c.rfc}`,
+                  }))}
+                  value={clientId ?? ''}
+                  onValueChange={(id) => setClientId(id || null)}
+                  placeholder="Elige el receptor"
+                  searchPlaceholder="Buscar cliente por nombre o RFC..."
+                  mode="popup"
+                />
               )}
             </View>
 
             {/* Conceptos (N, colapsables) */}
-            <View className="gap-3 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-20 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Conceptos</Text>
               {conceptos.map((c, idx) => (
                 <Collapsible
@@ -322,7 +353,7 @@ export default function EmitirScreen() {
                         updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
                       }
                     />
-                    <View className="flex-row gap-3">
+                    <View className="relative z-10 flex-row gap-3">
                       <Input
                         value={c.cantidad}
                         onChangeText={(t) => updateConcepto(c.id, { cantidad: t })}
@@ -336,6 +367,7 @@ export default function EmitirScreen() {
                         value={c.claveUnidad}
                         onValueChange={(v) => updateConcepto(c.id, { claveUnidad: v })}
                         placeholder="Unidad"
+                        mode="popup"
                       />
                     </View>
                     <Input
@@ -386,7 +418,7 @@ export default function EmitirScreen() {
             </View>
 
             {/* Total */}
-            <View className="gap-2 rounded-2xl border border-border bg-card p-5">
+            <View className="relative z-10 gap-2 rounded-2xl border border-border bg-card p-5">
               <View className="flex-row justify-between">
                 <Text variant="muted" className="text-sm">Subtotal</Text>
                 <Price amount={totalBase} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />

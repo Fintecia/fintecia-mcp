@@ -34,6 +34,11 @@ export interface ComboboxProps extends React.ComponentPropsWithoutRef<typeof Vie
   autoHighlight?: boolean;
   mode?: "select" | "popup";
   triggerClassName?: string;
+  /**
+   * Acción fija al final del dropdown (p.ej. "Agregar contribuyente" del
+   * selector de taxpayer). Se renderiza debajo de la lista, siempre visible.
+   */
+  footer?: React.ReactNode;
 }
 
 /** Inline chip para multi-select. */
@@ -56,9 +61,15 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
 }
 
 /**
- * Combobox inline (web-first): las opciones se renderizan debajo del trigger
- * (no en un Modal bottom-sheet). Soporta navegación por teclado: ↑/↓ mueven el
- * resaltado, Enter selecciona, Escape cierra, y tipear filtra.
+ * Combobox (web-first): por defecto el dropdown es un overlay flotante
+ * (`mode="popup"`) que NO empuja el contenido. El modo `select` (inline) queda
+ * disponible si alguna pantalla lo necesita. Soporta navegación por teclado:
+ * ↑/↓ mueven el resaltado, Enter selecciona, Escape cierra, y tipear filtra.
+ *
+ * ⚠️ z-index (RN-web): el `z-50` del overlay NO alcanza a elevarlo sobre el
+ * contenido que sigue (zIndex solo aplica entre siblings). Para que el dropdown
+ * flote, el CONTENEDOR que es sibling del contenido de abajo debe llevar
+ * `relative z-<n>` (patrón existente: TaxpayerBar `z-10`, emitir `z-40/30/20/10`).
  */
 export function Combobox({
   className,
@@ -77,8 +88,9 @@ export function Combobox({
   disabled = false,
   clearable = false,
   autoHighlight = false,
-  mode = "select",
+  mode = "popup",
   triggerClassName,
+  footer,
   ...props
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
@@ -134,9 +146,11 @@ export function Combobox({
       : placeholder
     : selected?.label ?? placeholder;
 
-  // Navegación por teclado (web). `onKeyDown` no está en los tipos de RN, así
-  // que se pasa vía cast; en nativo `onSubmitEditing` cubre Enter.
-  const handleKeyDown = (e: {
+  // Navegación por teclado (web). react-native-web REEMPLAZA `onKeyDown` del
+  // `TextInput` por su handler interno (que delega en `onKeyPress`), así que
+  // toda la navegación va por `onKeyPress`: ↑/↓ mueven el resaltado y Escape
+  // cierra. Enter lo cubre `onSubmitEditing` (web y nativo).
+  const handleKeyPress = (e: {
     nativeEvent?: { key?: string };
     key?: string;
     preventDefault?: () => void;
@@ -148,16 +162,16 @@ export function Combobox({
     } else if (key === "ArrowUp") {
       e.preventDefault?.();
       setHighlightedIndex((i) => Math.max(i - 1, 0));
-    } else if (key === "Enter") {
-      const opt = filteredOptions[highlightedIndex];
-      if (opt && !opt.disabled) handleSelect(opt.value);
     } else if (key === "Escape") {
       setOpen(false);
     }
   };
 
   return (
-    <View className={cn("", className)} {...props}>
+    <View
+      className={cn(mode === "popup" && "relative z-50", className)}
+      {...props}
+    >
       {/* Trigger */}
       <Pressable
         className={cn(
@@ -224,9 +238,15 @@ export function Combobox({
         </ScrollView>
       )}
 
-      {/* Dropdown inline */}
+      {/* Dropdown. `popup` → overlay absoluto que flota sobre el contenido (no
+          empuja ni estira el layout); `select` → inline debajo del trigger. */}
       {open ? (
-        <View className="mt-1 overflow-hidden rounded-md border border-input bg-card">
+        <View
+          className={cn(
+            "overflow-hidden rounded-md border border-input bg-card",
+            mode === "popup" ? "absolute left-0 right-0 top-full z-50 mt-1 shadow-lg" : "mt-1"
+          )}
+        >
           <TextInput
             className="min-h-10 border-b border-input bg-background px-3 text-foreground text-base"
             placeholder={searchPlaceholder}
@@ -242,10 +262,7 @@ export function Combobox({
               const opt = filteredOptions[highlightedIndex];
               if (opt && !opt.disabled) handleSelect(opt.value);
             }}
-            onKeyPress={(e) => {
-              if (e.nativeEvent.key === "Escape") setOpen(false);
-            }}
-            onKeyDown={(e) => handleKeyDown(e)}
+            onKeyPress={(e) => handleKeyPress(e)}
           />
           <ScrollView
             style={{ maxHeight: 240 }}
@@ -290,6 +307,9 @@ export function Combobox({
               })
             )}
           </ScrollView>
+          {footer ? (
+            <View className="border-t border-input">{footer}</View>
+          ) : null}
         </View>
       ) : null}
     </View>
