@@ -180,25 +180,29 @@ export default function ClientsScreen() {
         </View>
 
         {showForm ? (
-          <View className="mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <View className="relative z-10 mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
             <Text className="text-sm font-bold text-foreground">Nuevo cliente</Text>
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
-            <Combobox
-              options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
-              value={form.regimenFiscalReceptor}
-              onValueChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
-              placeholder="Régimen fiscal del receptor"
-              searchPlaceholder="Buscar régimen..."
-            />
-            <Combobox
-              options={toComboboxOptions(catalogos?.usoCfdi ?? [])}
-              value={form.usoCfdi}
-              onValueChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
-              placeholder="Uso CFDI"
-              searchPlaceholder="Buscar uso CFDI..."
-            />
+            <View className="relative z-20">
+              <Combobox
+                options={toComboboxOptions(catalogos?.regimenFiscal ?? [])}
+                value={form.regimenFiscalReceptor}
+                onValueChange={(clave) => setForm((f) => ({ ...f, regimenFiscalReceptor: clave }))}
+                placeholder="Régimen fiscal del receptor"
+                searchPlaceholder="Buscar régimen..."
+              />
+            </View>
+            <View className="relative z-10">
+              <Combobox
+                options={toComboboxOptions(catalogos?.usoCfdi ?? [])}
+                value={form.usoCfdi}
+                onValueChange={(clave) => setForm((f) => ({ ...f, usoCfdi: clave }))}
+                placeholder="Uso CFDI"
+                searchPlaceholder="Buscar uso CFDI..."
+              />
+            </View>
             {field('emails', 'Emails (separados por coma)')}
             <Button onPress={create} loading={saving} textClassName="font-semibold">
               Guardar

@@ -353,7 +353,7 @@ export default function EmitirScreen() {
                         updateConcepto(c.id, { claveProdServ: clave, descripcion: desc })
                       }
                     />
-                    <View className="flex-row gap-3">
+                    <View className="relative z-10 flex-row gap-3">
                       <Input
                         value={c.cantidad}
                         onChangeText={(t) => updateConcepto(c.id, { cantidad: t })}

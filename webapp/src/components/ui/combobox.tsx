@@ -65,6 +65,11 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
  * (`mode="popup"`) que NO empuja el contenido. El modo `select` (inline) queda
  * disponible si alguna pantalla lo necesita. Soporta navegación por teclado:
  * ↑/↓ mueven el resaltado, Enter selecciona, Escape cierra, y tipear filtra.
+ *
+ * ⚠️ z-index (RN-web): el `z-50` del overlay NO alcanza a elevarlo sobre el
+ * contenido que sigue (zIndex solo aplica entre siblings). Para que el dropdown
+ * flote, el CONTENEDOR que es sibling del contenido de abajo debe llevar
+ * `relative z-<n>` (patrón existente: TaxpayerBar `z-10`, emitir `z-40/30/20/10`).
  */
 export function Combobox({
   className,

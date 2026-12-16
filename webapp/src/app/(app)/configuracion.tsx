@@ -93,7 +93,7 @@ export default function ConfiguracionScreen() {
         </Text>
 
         {profile ? (
-          <View className="gap-4 rounded-2xl border border-border bg-card p-5">
+          <View className="relative z-10 gap-4 rounded-2xl border border-border bg-card p-5">
             <View>
               <Text className="mb-1.5 text-sm font-semibold text-foreground">RFC</Text>
               <Text className="rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground">{rfc}</Text>
@@ -109,7 +109,8 @@ export default function ConfiguracionScreen() {
               <Input value={codigoPostal} onChangeText={(t) => setCodigoPostal(t.replace(/\D/g, ''))} placeholder="C.P. (5 dígitos)" keyboardType="number-pad" maxLength={5} />
             </View>
 
-            <View>
+            {/* z-index: el dropdown flota sobre el botón "Guardar cambios" siguiente. */}
+            <View className="relative z-10">
               <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen(es) fiscal(es)</Text>
               <Combobox
                 options={regimenOptions}

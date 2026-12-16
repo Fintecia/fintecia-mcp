@@ -389,7 +389,9 @@ export default function OnboardScreen() {
         ) : null}
 
         {step === 'perfil' ? (
-          <View className="gap-4">
+          // z-index: eleva todo el paso sobre el texto del keyring (sibling de
+          // este contenedor); el wrapper del régimen ya eleva sobre el botón.
+          <View className="relative z-10 gap-4">
             <Text variant="h3">Tu perfil fiscal</Text>
             <Text variant="muted" className="leading-relaxed">
               Estos datos son del contribuyente y viven junto con tu identidad. Los usamos al facturar.
@@ -412,7 +414,8 @@ export default function OnboardScreen() {
               <Input value={codigoPostal} onChangeText={(t) => setCodigoPostal(t.replace(/\D/g, ''))} placeholder="C.P. (5 dígitos)" keyboardType="number-pad" maxLength={5} />
             </View>
 
-            <View>
+            {/* z-index: el dropdown flota sobre el botón "Continuar" siguiente. */}
+            <View className="relative z-10">
               <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen(es) fiscal(es)</Text>
               <Combobox
                 options={regimenOptions}
