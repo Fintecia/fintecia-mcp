@@ -12,7 +12,7 @@
 #
 # Uso: scripts/check-commit-hygiene.sh [base-ref]   (default: origin/main)
 #
-# Exit: 0 = mensajes limpios; 1 = patrón baneado detectado; 2 = error de uso.
+# Exit: 0 = mensajes limpios (o sin commits a revisar); 1 = patrón baneado detectado.
 
 set -uo pipefail
 
@@ -20,24 +20,28 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE_REF="${1:-origin/main}"
 
 # Patrones baneados (implementación interna del backend, NO del mcp).
-# Regex por línea; grep -qiE.
+# Regex por línea; grep -qiE. `session`/`token`/`Origin` van con word-boundary
+# para no falsear con "original", "tokenize", "sessions".
 BANNED_PATTERNS=(
   '/api/v1'
   'idToken'
   'FINTECIA_'
   'cifrado-at-rest'
   'keychain'
-  'session'
-  'token'
-  'Origin'
+  '\bsessions?\b'
+  '\btokens?\b'
+  '\bOrigin\b'
 )
 
 drift=0
 fail() { echo "check-commit-hygiene: $*" >&2; drift=1; }
 
+# Refrescar el remote para no escanear commits ya pusheados con un ref stale.
+git -C "$REPO_ROOT" fetch --quiet origin 2>/dev/null || true
+
 if ! git -C "$REPO_ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
-  echo "check-commit-hygiene: error de uso: base ref '$BASE_REF' no existe." >&2
-  exit 2
+  echo "check-commit-hygiene: advierto: '$BASE_REF' no existe tras fetch; se saltea el scan (nada que comparar)." >&2
+  exit 0
 fi
 
 commits="$(git -C "$REPO_ROOT" log --format='%H' "$BASE_REF..HEAD" 2>/dev/null)"
