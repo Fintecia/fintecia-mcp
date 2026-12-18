@@ -12,25 +12,24 @@
 #
 # Uso: scripts/check-commit-hygiene.sh [base-ref]   (default: origin/main)
 #
-# Exit: 0 = mensajes limpios (o sin commits a revisar); 1 = patrón baneado detectado.
+# Exit: 0 = mensajes limpios (o sin commits a revisar); 1 = patrón baneado o no se puede escanear.
 
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# La raíz se puede sobreescribir (p.ej. en tests) vía CHECK_COMMIT_HYGIENE_ROOT.
+REPO_ROOT="${CHECK_COMMIT_HYGIENE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BASE_REF="${1:-origin/main}"
 
 # Patrones baneados (implementación interna del backend, NO del mcp).
-# Regex por línea; grep -qiE. `session`/`token`/`Origin` van con word-boundary
-# para no falsear con "original", "tokenize", "sessions".
+# Regex por línea; grep -qiE. Solo patrones no ambiguos: `session`/`token`/
+# `Origin` se excluyen por dar falsos positivos ("sync with origin",
+# "token refresh") en mensajes legítimos.
 BANNED_PATTERNS=(
   '/api/v1'
   'idToken'
   'FINTECIA_'
   'cifrado-at-rest'
   'keychain'
-  '\bsessions?\b'
-  '\btokens?\b'
-  '\bOrigin\b'
 )
 
 drift=0
@@ -40,8 +39,8 @@ fail() { echo "check-commit-hygiene: $*" >&2; drift=1; }
 git -C "$REPO_ROOT" fetch --quiet origin 2>/dev/null || true
 
 if ! git -C "$REPO_ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
-  echo "check-commit-hygiene: advierto: '$BASE_REF' no existe tras fetch; se saltea el scan (nada que comparar)." >&2
-  exit 0
+  echo "check-commit-hygiene: no se puede escanear: '$BASE_REF' no existe tras fetch. Configurá el remote o corré 'git fetch origin'." >&2
+  exit 1
 fi
 
 commits="$(git -C "$REPO_ROOT" log --format='%H' "$BASE_REF..HEAD" 2>/dev/null)"
