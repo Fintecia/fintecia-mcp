@@ -124,6 +124,15 @@ git -C "$PCREPO_B" init -q
 [ ! -f "$PCREPO_B/.git/session-lease" ]; assert_accept "lease removido tras release"
 (cd "$PCREPO_B" && run_precommit "ses-c" "$PCREPO_B"); assert_accept "re-claim tras release acepta"
 
+# Auto-expiry: un lease muerto (>24h sin renovar) de otra sesión se re-adquiere, no bloquea.
+PCREPO_C="$(mktemp -d)"
+git -C "$PCREPO_C" init -q
+(cd "$PCREPO_C" && run_precommit "ses-x" "$PCREPO_C"); assert_accept "claim inicial (repo C)"
+touch -d '30 hours ago' "$PCREPO_C/.git/session-lease"
+(cd "$PCREPO_C" && run_precommit "ses-y" "$PCREPO_C"); assert_accept "lease muerto de otra sesión (>24h) → re-adquirir + acepta"
+[ "$(cat "$PCREPO_C/.git/session-lease")" = "ses-y" ]; assert_accept "lease re-adquirido con la sesión nueva (ses-y)"
+rm -rf "$PCREPO_C"
+
 rm -rf "$PCREPO_A" "$PCREPO_B"
 
 echo
