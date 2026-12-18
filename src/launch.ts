@@ -10,6 +10,7 @@ import { fstatSync } from "node:fs";
  * ENTORNO de lanzamiento:
  *   - stdin es TTY            → un humano (doble clic / terminal) → interactivo
  *   - stdin es FIFO (pipe)    → un host MCP nos spawneó por stdio → agente
+ *   - stdin es socket         → un host MCP nos spawneó por stdio → agente
  *   - stdin cerrado / /dev/null / otro → doble clic GUI → interactivo
  *
  * Lógica pura (`classifyLaunch`, `shouldOpenBrowser`) separada de los efectos
@@ -21,6 +22,7 @@ export type LaunchMode = "agent" | "interactive";
 /** Subconjunto mínimo de `fs.Stats` que la clasificación necesita. */
 export interface StdinStat {
   isFIFO(): boolean;
+  isSocket(): boolean;
 }
 
 /**
@@ -29,9 +31,10 @@ export interface StdinStat {
  */
 export function classifyLaunch(isTTY: boolean, stat: StdinStat | null): LaunchMode {
   if (isTTY) return "interactive";
-  // Sin TTY: un FIFO (pipe) es un host MCP que nos lanzó por stdio; cualquier
-  // otra cosa (cerrado, /dev/null, char device) es un doble clic.
-  if (stat?.isFIFO()) return "agent";
+  // Sin TTY: un FIFO (pipe) o un socket es un host MCP que nos lanzó por stdio
+  // (algunos hosts, p. ej. OpenCode, spawnean el MCP con stdio sobre sockets);
+  // cualquier otra cosa (cerrado, /dev/null, char device) es un doble clic.
+  if (stat?.isFIFO() || stat?.isSocket()) return "agent";
   return "interactive";
 }
 

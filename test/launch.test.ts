@@ -6,8 +6,9 @@ import {
   type StdinStat,
 } from "../src/launch.js";
 
-const fifo: StdinStat = { isFIFO: () => true };
-const notFifo: StdinStat = { isFIFO: () => false };
+const fifo: StdinStat = { isFIFO: () => true, isSocket: () => false };
+const socket: StdinStat = { isFIFO: () => false, isSocket: () => true };
+const notFifo: StdinStat = { isFIFO: () => false, isSocket: () => false };
 
 describe("classifyLaunch", () => {
   test("TTY → interactive (terminal / double-click console)", () => {
@@ -19,7 +20,11 @@ describe("classifyLaunch", () => {
     expect(classifyLaunch(false, fifo)).toBe("agent" satisfies LaunchMode);
   });
 
-  test("stdin no-FIFO sin TTY (cerrado / /dev/null) → interactive (double-click GUI)", () => {
+  test("stdin socket sin TTY → agent (host MCP con stdio sobre sockets)", () => {
+    expect(classifyLaunch(false, socket)).toBe("agent" satisfies LaunchMode);
+  });
+
+  test("stdin no-FIFO ni socket sin TTY (cerrado / /dev/null) → interactive (double-click GUI)", () => {
     expect(classifyLaunch(false, notFifo)).toBe("interactive" satisfies LaunchMode);
     expect(classifyLaunch(false, null)).toBe("interactive" satisfies LaunchMode);
   });
