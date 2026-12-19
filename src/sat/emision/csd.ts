@@ -67,7 +67,13 @@ export function emisorFromCredential(
       nombre: razonSocialFromCert(pem) ?? credential.legalName() ?? "",
       regimenFiscal,
     },
-    noCertificado: certificate.serialNumber().decimal(),
+    // El SAT guarda el NoCertificado como los BYTES ASCII del serial (20 dígitos),
+    // no como entero binario. Si los bytes son imprimibles, ese texto ES el
+    // NoCertificado; si no (certificados no-SAT con serial binario), se usa el
+    // decimal. Usar `.decimal()` a secas da 42 dígitos y el PAC rechaza el CFDI.
+    noCertificado: certificate.serialNumber().bytesArePrintable()
+      ? certificate.serialNumber().bytes()
+      : certificate.serialNumber().decimal(),
     certificado: pem,
   };
 }
