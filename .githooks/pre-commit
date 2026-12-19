@@ -6,6 +6,11 @@
 # El lease vive en el git-dir del checkout ($(git rev-parse --git-dir)/session-lease),
 # un archivo por checkout físico — no por repo. Sesiones en worktrees distintos
 # tienen git-dirs distintos y no chocan.
+#
+# Auto-expiry: un lease cuyo dueño no renueva hace más de LEASE_MAX_AGE_HOURS
+# (default 24) se considera muerto y se re-adquiere, para que una sesión caída
+# no bloquee el próximo arranque. El dueño renueva (touch) su lease en cada
+# commit, así una sesión viva nunca expira.
 set -euo pipefail
 
 SESSION_ID="${OPENCODE_SESSION_ID:-}"
@@ -18,9 +23,23 @@ fi
 GIT_DIR="$(git rev-parse --git-dir)"
 LEASE_FILE="$GIT_DIR/session-lease"
 
+# ¿El lease es de otra sesión y está muerto (sin renovar hace N horas)?
+lease_stale() {
+  local f="$1" now mtime max_age
+  now="$(date +%s)"
+  max_age="${LEASE_MAX_AGE_HOURS:-24}"
+  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo "$now")"
+  [ $(( now - mtime )) -gt $(( max_age * 3600 )) ]
+}
+
 if [ -f "$LEASE_FILE" ]; then
   OWNER="$(cat "$LEASE_FILE")"
   if [ "$OWNER" = "$SESSION_ID" ]; then
+    touch "$LEASE_FILE"   # renovar: una sesión viva no expira
+    exit 0
+  fi
+  if lease_stale "$LEASE_FILE"; then
+    printf '%s\n' "$SESSION_ID" > "$LEASE_FILE"   # lease muerto: re-adquirir
     exit 0
   fi
   echo "❌ pre-commit: este checkout lo está usando otra sesión ($OWNER)." >&2
