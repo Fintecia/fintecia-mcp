@@ -53,6 +53,7 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fintecia — Conectar</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='22' fill='%23495D92'/%3E%3Cpath d='M13 32c4-1 7-6 9.5-12.5 1.6-4.6 5.2-6 7.3-3.9 2.3 2.3-1.6 7.2-5.2 10.3-2.6 2.3-1 4.2 2.1 3.1s5.2-3.1 7.3-5.2' fill='none' stroke='%23fff' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
     --brand: #0B57D0;
