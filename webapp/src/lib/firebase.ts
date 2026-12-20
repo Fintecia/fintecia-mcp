@@ -37,12 +37,17 @@ export function getFirebaseApp(): FirebaseApp {
 let authInstance: Auth | null = null;
 
 /**
- * Auth emulator URL para desarrollo local (loopback del MCP). Configurable vía
- * `EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR` (Metro la inlina en build); default = el
- * Auth emulator de Firebase (`127.0.0.1:9099`, igual que el default del MCP).
+ * Auth emulator URL, SOLO para desarrollo local con el emulador corriendo.
+ * Sin valor (default) = auth real de Firebase.
+ *
+ * El MCP distribuido sirve la webapp en loopback (127.0.0.1), así que
+ * `isLocalOrigin()` NO distingue "dev con emulador" de "usuario final": si
+ * dejáramos el default en el emulador, TODO arranque local iría al emulador
+ * (bug: "Iniciar sesión con Google" redirigía a 127.0.0.1:9099). Por eso el
+ * emulador es opt-in: solo se activa si se setea esta var explícitamente
+ * (`EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR`, Metro la inlina en build).
  */
-const AUTH_EMULATOR_URL =
-  process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR ?? "http://127.0.0.1:9099";
+const AUTH_EMULATOR_URL = process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR;
 
 /**
  * Auth con `inMemoryPersistence`: el auth state (refresh token) NO se persiste
@@ -58,7 +63,7 @@ export function getFirebaseAuth(): Auth {
     // queda null y el popup tira `auth/argument-error`.
     popupRedirectResolver: browserPopupRedirectResolver,
   });
-  if (isLocalOrigin()) {
+  if (AUTH_EMULATOR_URL && isLocalOrigin()) {
     connectAuthEmulator(authInstance, AUTH_EMULATOR_URL);
   }
   return authInstance;
