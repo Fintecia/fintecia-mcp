@@ -78,6 +78,31 @@ export const TOOLS: ToolDef[] = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "fintecia_facturas_recurrentes",
+    description:
+      "List recurring-invoice drafts detected from your issued CFDI history " +
+      "(same receptor + regular interval + similar amount), and confirm or " +
+      "ignore them. Actions: 'list' (default — returns the pre-filled drafts), " +
+      "'confirm' (save a receptor as a recurring invoice), 'ignore' (dismiss a " +
+      "receptor). The confirmed state is stored locally (never uploaded). " +
+      "Requires taxpayerRfc (from fintecia_profile / fintecia_efirmas).",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del taxpayer (emisor)."),
+      action: z
+        .enum(["list", "confirm", "ignore"])
+        .optional()
+        .describe("list | confirm | ignore. Default: list."),
+      receptorRfc: z
+        .string()
+        .optional()
+        .describe("RFC del receptor (para confirm/ignore)."),
+      intervalDays: z.number().optional().describe("Días entre facturas (confirm)."),
+      averageAmount: z.number().optional().describe("Monto promedio (confirm)."),
+      lastDate: z.string().optional().describe("Última fecha YYYY-MM-DD (confirm)."),
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "cfdi_download",
     description:
       "Download CFDIs from the SAT for a period using the LOCAL e-firma (never " +

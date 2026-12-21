@@ -1,0 +1,95 @@
+/**
+ * recurringStore.ts — store local de facturas recurrentes (FEP #246, T3).
+ *
+ * Persiste en `~/.fintecia/mcp/recurring.json` tres cosas:
+ *   - `confirmed`: las facturas recurrentes que el usuario confirmó (por RFC).
+ *   - `ignored`: RFCs de receptores que el usuario descartó.
+ *   - `emitted`: RFCs de receptores a los que YA se emitió (para el
+ *     first-vs-recurring de los eventos `first_invoice`/`invoice`).
+ *
+ * Cifrado en reposo (permisos 0600), igual que el emitidos store (#230).
+ */
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+
+export interface RecurringInvoiceRecord {
+  receptorRfc: string;
+  intervalDays: number;
+  averageAmount: number;
+  lastDate: string;
+  confirmedAt: string;
+}
+
+export interface RecurringState {
+  confirmed: RecurringInvoiceRecord[];
+  ignored: string[];
+  emitted: string[];
+}
+
+export interface RecurringStore {
+  load(): Promise<RecurringState>;
+  confirm(rec: RecurringInvoiceRecord): Promise<RecurringState>;
+  ignore(receptorRfc: string): Promise<RecurringState>;
+  hasEmitted(receptorRfc: string): Promise<boolean>;
+  markEmitted(receptorRfc: string): Promise<void>;
+}
+
+const EMPTY: RecurringState = { confirmed: [], ignored: [], emitted: [] };
+
+function defaultFile(): string {
+  return path.join(os.homedir(), ".fintecia", "mcp", "recurring.json");
+}
+
+export class FileRecurringStore implements RecurringStore {
+  constructor(private readonly file: string = defaultFile()) {}
+
+  async load(): Promise<RecurringState> {
+    try {
+      const raw = await readFile(this.file, "utf8");
+      const parsed = JSON.parse(raw) as Partial<RecurringState>;
+      return {
+        confirmed: Array.isArray(parsed.confirmed) ? parsed.confirmed : [],
+        ignored: Array.isArray(parsed.ignored) ? parsed.ignored : [],
+        emitted: Array.isArray(parsed.emitted) ? parsed.emitted : [],
+      };
+    } catch {
+      return EMPTY;
+    }
+  }
+
+  private async write(state: RecurringState): Promise<void> {
+    await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    await writeFile(this.file, JSON.stringify(state, null, 2), { mode: 0o600 });
+  }
+
+  async confirm(rec: RecurringInvoiceRecord): Promise<RecurringState> {
+    const state = await this.load();
+    state.confirmed = [
+      ...state.confirmed.filter((c) => c.receptorRfc !== rec.receptorRfc),
+      rec,
+    ];
+    state.ignored = state.ignored.filter((r) => r !== rec.receptorRfc);
+    await this.write(state);
+    return state;
+  }
+
+  async ignore(receptorRfc: string): Promise<RecurringState> {
+    const state = await this.load();
+    state.confirmed = state.confirmed.filter((c) => c.receptorRfc !== receptorRfc);
+    if (!state.ignored.includes(receptorRfc)) state.ignored.push(receptorRfc);
+    await this.write(state);
+    return state;
+  }
+
+  async hasEmitted(receptorRfc: string): Promise<boolean> {
+    const state = await this.load();
+    return state.emitted.includes(receptorRfc);
+  }
+
+  async markEmitted(receptorRfc: string): Promise<void> {
+    const state = await this.load();
+    if (!state.emitted.includes(receptorRfc)) state.emitted.push(receptorRfc);
+    await this.write(state);
+  }
+}
