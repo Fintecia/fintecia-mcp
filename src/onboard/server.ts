@@ -30,6 +30,7 @@ import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
+import { FileRecurringStore, type RecurringStore } from "../fin/recurringStore.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
@@ -153,6 +154,7 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <p class="subtitle">Estas son las e-firmas guardadas en esta máquina.</p>
   <div id="efirmaList"></div>
   <button id="addFirma" class="btn btn-primary">Agregar otra e-firma</button>
+  <button id="openRecurring" class="btn" style="margin-top:12px">Facturas recurrentes</button>
   <p class="hint">Ya puedes cerrar esta ventana y volver al agente para pedir tus facturas.</p>
   <div id="listOut" class="status"></div>
   </div>
@@ -173,6 +175,15 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <button id="backToList" class="btn" style="margin-top:12px">← Volver</button>
   <div id="out" class="status"></div>
   <p class="hint">La contraseña se guarda solo en el keyring del sistema (llaves del OS) para firmar tus descargas. Nunca se sube ni sale de esta máquina.</p>
+  </div>
+
+  <div id="screenRecurring" style="display:none">
+  <div class="logo">F</div>
+  <h1>Facturas recurrentes</h1>
+  <p class="subtitle">Detectamos estas facturas recurrentes de tu historial (mismo cliente, cada período). Confírmalas o descártalas.</p>
+  <div id="recurringList"></div>
+  <button id="backToEfirmas" class="btn" style="margin-top:12px">← Volver</button>
+  <div id="recurringOut" class="status"></div>
   </div>
 </div>
 
@@ -248,7 +259,7 @@ $("f").addEventListener("submit", async (e) => {
   }
 });
 
-const screens = ["screenLogin", "screenList", "screenAdd"];
+const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring"];
 function showScreen(id) {
   for (const s of screens) $(s).style.display = s === id ? "block" : "none";
 }
@@ -308,6 +319,69 @@ async function relink(rfc) {
     status($("listOut"), "No se pudo: " + (body.error || "error"), "err");
   }
 }
+$("openRecurring").addEventListener("click", () => refreshRecurring());
+$("backToEfirmas").addEventListener("click", () => refreshList());
+
+async function refreshRecurring() {
+  const efirmas = (await (await fetch("/efirmas")).json()).efirmas || [];
+  const rfc = efirmas[0]?.rfc;
+  if (!rfc) { status($("recurringOut"), "Carga una e-firma primero.", "err"); showScreen("screenRecurring"); return; }
+  status($("recurringOut"), "Buscando facturas recurrentes…", "info");
+  const res = await fetch("/api/recurring-invoices", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taxpayerRfc: rfc }),
+  });
+  const body = await res.json();
+  renderRecurring(body.invoices || [], rfc);
+  showScreen("screenRecurring");
+}
+
+function renderRecurring(invoices, rfc) {
+  const el = $("recurringList");
+  el.innerHTML = "";
+  if (invoices.length === 0) {
+    status($("recurringOut"), "No se detectaron facturas recurrentes todavía.", "info");
+    return;
+  }
+  for (const inv of invoices) {
+    const item = document.createElement("div");
+    item.className = "efirma-item";
+    const name = document.createElement("div");
+    name.className = "efirma-rfc";
+    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc;
+    name.textContent = receptor + " · $" + inv.averageAmount + " · cada ~" + inv.intervalDays + " días";
+    item.appendChild(name);
+    const confirm = document.createElement("button");
+    confirm.className = "btn btn-primary";
+    confirm.textContent = "Confirmar";
+    confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
+    item.appendChild(confirm);
+    const ignore = document.createElement("button");
+    ignore.className = "btn";
+    ignore.textContent = "Ignorar";
+    ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
+    item.appendChild(ignore);
+    el.appendChild(item);
+  }
+  status($("recurringOut"), "", "info");
+}
+
+async function recurringAction(action, inv, rfc) {
+  const res = await fetch("/api/recurring-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      action,
+      receptorRfc: inv.counterpartyRfc,
+      intervalDays: inv.intervalDays,
+      averageAmount: inv.averageAmount,
+      lastDate: inv.lastDate,
+    }),
+  });
+  const body = await res.json();
+  status($("recurringOut"), action === "confirm" ? "Factura recurrente confirmada." : "Factura recurrente ignorada.", body.ok ? "ok" : "err");
+}
 </script></body></html>`;
 }
 
@@ -338,10 +412,13 @@ export async function startOnboardServer(
   cifrado?: CifradoBinario,
   onPremiumUnlocked?: (rfc: string) => void | Promise<void>,
   autoDownload?: AutoDownloadController,
+  recurringStore?: RecurringStore,
 ): Promise<{ server: Server; url: string }> {
   // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
   // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
   await session.load(keychain);
+
+  const recurring = recurringStore ?? new FileRecurringStore();
 
   return new Promise((resolve) => {
     // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
@@ -590,6 +667,57 @@ export async function startOnboardServer(
             });
             const data = await upstream.json();
             send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // FEP #246 — lista las facturas recurrentes (proxy al backend) y
+        // confirmar/ignorar (acción LOCAL sobre el store de recurrentes).
+        if (req.method === "POST" && req.url === "/api/recurring-invoices") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
+          try {
+            const raw = await readBody(req);
+            const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/recurring-invoices`, {
+              method: "POST",
+              headers: { "content-type": "application/json", authorization: `Bearer ${idToken}` },
+              body: raw,
+            });
+            const data = await upstream.json();
+            send(upstream.status, data);
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/recurring-action") {
+          try {
+            const raw = await readBody(req);
+            const body = JSON.parse(raw) as {
+              action?: string;
+              receptorRfc?: string;
+              intervalDays?: number;
+              averageAmount?: number;
+              lastDate?: string;
+            };
+            const receptorRfc = (body.receptorRfc ?? "").toUpperCase();
+            if (body.action === "confirm") {
+              const state = await recurring.confirm({
+                receptorRfc,
+                intervalDays: Number(body.intervalDays ?? 0),
+                averageAmount: Number(body.averageAmount ?? 0),
+                lastDate: String(body.lastDate ?? ""),
+                confirmedAt: new Date().toISOString(),
+              });
+              send(200, { ok: true, confirmed: state.confirmed });
+            } else if (body.action === "ignore") {
+              const state = await recurring.ignore(receptorRfc);
+              send(200, { ok: true, ignored: state.ignored });
+            } else {
+              send(400, { ok: false, error: "invalid action" });
+            }
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }

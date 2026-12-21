@@ -46,6 +46,7 @@ import {
   FileEmitidosStore,
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
+import { FileRecurringStore, type RecurringStore } from "./fin/recurringStore.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -109,6 +110,8 @@ export interface HandlerDeps {
   cifradoBinario?: CifradoBinario;
   /** Store local de emitidos (FEP #220 T7). Default: `FileEmitidosStore`. */
   emitidosStore?: EmitidosStore;
+  /** Store local de facturas recurrentes (FEP #246). Default: `FileRecurringStore`. */
+  recurringStore?: RecurringStore;
   /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
   idempotencyStore?: IdempotencyStore;
   /** Controlador de la auto-descarga (seteado por createRuntime tras crearlo). */
@@ -220,6 +223,8 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     getAuthToken: deps.getAuthToken ?? (async () => null),
     fetchFn: deps.fetchFn,
   });
+
+  const recurringStore = deps.recurringStore ?? new FileRecurringStore();
 
   const handlers = new Map<string, ToolHandler>();
 
@@ -410,6 +415,28 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     return json(await readClient.readRaw("/api/v1/mcp/profile"));
   });
 
+  handlers.set("fintecia_facturas_recurrentes", async (input) => {
+    const taxpayerRfc = String(input.taxpayerRfc ?? "");
+    const action = String(input.action ?? "list");
+    if (action === "confirm") {
+      const receptorRfc = String(input.receptorRfc ?? "").toUpperCase();
+      const state = await recurringStore.confirm({
+        receptorRfc,
+        intervalDays: Number(input.intervalDays ?? 0),
+        averageAmount: Number(input.averageAmount ?? 0),
+        lastDate: String(input.lastDate ?? ""),
+        confirmedAt: new Date().toISOString(),
+      });
+      return json({ ok: true, confirmed: state.confirmed });
+    }
+    if (action === "ignore") {
+      const receptorRfc = String(input.receptorRfc ?? "").toUpperCase();
+      const state = await recurringStore.ignore(receptorRfc);
+      return json({ ok: true, ignored: state.ignored });
+    }
+    return json(await readClient.read("/api/v1/mcp/recurring-invoices", taxpayerRfc));
+  });
+
   handlers.set("fintecia_auto_download", async (input) => {
     const controller = deps.autoDownload;
     if (!controller) {
@@ -492,6 +519,19 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       }),
       emitidosStore,
     });
+
+    // FEP #246 — evento de emisión: first_invoice vs invoice (first-vs-recurring
+    // por receptor) + origin (manual vs recurring según el store de confirmadas).
+    {
+      const receptorRfc = factura.receptor.rfc;
+      const first = !(await recurringStore.hasEmitted(receptorRfc));
+      const state = await recurringStore.load();
+      const origin = state.confirmed.some((c) => c.receptorRfc === receptorRfc)
+        ? "recurring"
+        : "manual";
+      await recurringStore.markEmitted(receptorRfc);
+      deps.emit?.(first ? "first_invoice" : "invoice", { origin });
+    }
 
     // Guarda el key → uuid ANTES de los pasos best-effort (PDF/upload).
     if (idempotencyKey) {
