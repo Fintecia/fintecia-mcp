@@ -64,7 +64,12 @@ try {
  */
 async function runSmoke(bin: string, request: string): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, [], { stdio: ["pipe", "pipe", "pipe"] });
+    // Puerto efímero de la webapp: el smoke no debe chocar con un MCP ya
+    // corriendo en 3210.
+    const child = spawn(bin, [], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, FINTECIA_WEBAPP_PORT: "0" },
+    });
     let settled = false;
     const settle = (fn: () => void) => {
       if (!settled) {

@@ -666,6 +666,9 @@ async function readBody(req: IncomingMessage): Promise<string> {
 /** Lee el puerto fijo de la webapp desde `config.json` (fallback = puerto fijo por defecto). */
 const DEFAULT_WEBAPP_PORT = 3210;
 function readWebappPort(): number {
+  // Override por env (tests): 0 = puerto efímero (el SO asigna uno libre).
+  const env = Number(process.env.FINTECIA_WEBAPP_PORT);
+  if (Number.isInteger(env) && env >= 0 && env < 65536) return env;
   try {
     const raw = readFileSync(join(process.cwd(), "config.json"), "utf8");
     const cfg = JSON.parse(raw) as { webappPort?: unknown };
