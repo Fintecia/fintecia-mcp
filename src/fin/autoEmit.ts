@@ -66,6 +66,11 @@ export function isDueForAutoEmit(rec: RecurringInvoiceRecord, now: Date): boolea
   return true;
 }
 
+/** Fecha de vencimiento del ciclo actual (YYYY-MM-DD) — clave de idempotencia. */
+export function dueDateYmd(rec: RecurringInvoiceRecord): string {
+  return toYmd(addDays(rec.lastDate, rec.intervalDays));
+}
+
 function mapTaxLine(t: RecurringTaxLine): TrasladoInput {
   return {
     impuesto: t.impuesto,

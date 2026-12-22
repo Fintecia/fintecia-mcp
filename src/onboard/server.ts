@@ -376,6 +376,7 @@ async function recurringAction(action, inv, rfc) {
     body: JSON.stringify({
       action,
       receptorRfc: inv.counterpartyRfc,
+      emisorRfc: rfc,
       intervalDays: inv.intervalDays,
       averageAmount: inv.averageAmount,
       lastDate: inv.lastDate,
@@ -702,6 +703,7 @@ export async function startOnboardServer(
             const body = JSON.parse(raw) as {
               action?: string;
               receptorRfc?: string;
+              emisorRfc?: string;
               intervalDays?: number;
               averageAmount?: number;
               lastDate?: string;
@@ -712,6 +714,7 @@ export async function startOnboardServer(
             if (body.action === "confirm") {
               const state = await recurring.confirm({
                 receptorRfc,
+                emisorRfc: (body.emisorRfc ?? "").toUpperCase(),
                 intervalDays: Number(body.intervalDays ?? 0),
                 averageAmount: Number(body.averageAmount ?? 0),
                 lastDate: String(body.lastDate ?? ""),

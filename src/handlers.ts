@@ -422,6 +422,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       const receptorRfc = String(input.receptorRfc ?? "").toUpperCase();
       const state = await recurringStore.confirm({
         receptorRfc,
+        emisorRfc: String(input.taxpayerRfc ?? "").toUpperCase(),
         intervalDays: Number(input.intervalDays ?? 0),
         averageAmount: Number(input.averageAmount ?? 0),
         lastDate: String(input.lastDate ?? ""),

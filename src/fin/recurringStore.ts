@@ -49,6 +49,8 @@ export interface RecurringInvoicePrefill {
 
 export interface RecurringInvoiceRecord {
   receptorRfc: string;
+  /** RFC del emisor (taxpayer) dueño de la factura recurrente. */
+  emisorRfc?: string;
   intervalDays: number;
   averageAmount: number;
   lastDate: string;
@@ -73,6 +75,8 @@ export interface RecurringStore {
   ignore(receptorRfc: string): Promise<RecurringState>;
   hasEmitted(receptorRfc: string): Promise<boolean>;
   markEmitted(receptorRfc: string): Promise<void>;
+  /** Setea `lastEmittedDate` de un record confirmado (idempotencia del auto-emit). */
+  markAutoEmitted(receptorRfc: string, date: string): Promise<void>;
 }
 
 const EMPTY: RecurringState = { confirmed: [], ignored: [], emitted: [] };
@@ -130,6 +134,14 @@ export class FileRecurringStore implements RecurringStore {
   async markEmitted(receptorRfc: string): Promise<void> {
     const state = await this.load();
     if (!state.emitted.includes(receptorRfc)) state.emitted.push(receptorRfc);
+    await this.write(state);
+  }
+
+  async markAutoEmitted(receptorRfc: string, date: string): Promise<void> {
+    const state = await this.load();
+    state.confirmed = state.confirmed.map((c) =>
+      c.receptorRfc === receptorRfc ? { ...c, lastEmittedDate: date } : c,
+    );
     await this.write(state);
   }
 }
