@@ -167,4 +167,24 @@ describe("generateCfdiXml (T4)", () => {
     expect(out).toContain('Importe="320.00"');
     expect(out).toContain('TotalImpuestosTrasladados="320.00"');
   });
+
+  it("renderiza una retención (ISR) y la resta del Total (FEP #251)", () => {
+    const con: FacturaInput = {
+      ...input,
+      conceptos: [
+        {
+          ...input.conceptos[0],
+          retenciones: [
+            { impuesto: "001", tipoFactor: "Tasa", tasaOCuota: 0.1, base: 2000, importe: 200 },
+          ],
+        },
+      ],
+    };
+    const out = generateCfdiXml(con);
+    expect(out).toContain(
+      '<cfdi:Retencion Base="2000.00" Impuesto="001" TipoFactor="Tasa" TasaOCuota="0.100000" Importe="200.00"/>',
+    );
+    expect(out).toContain('TotalImpuestosRetenidos="200.00"');
+    expect(out).toContain('Total="2120.00"'); // 2000 + 320 (IVA) - 200 (ISR)
+  });
 });

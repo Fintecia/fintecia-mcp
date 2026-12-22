@@ -63,4 +63,45 @@ describe("createAutoDownloadTrigger (mcp #21)", () => {
     expect(created[0].tipo).toBe("ambos");
     expect(runs).toEqual(["AAA010101AAA"]);
   });
+
+  it("ejecuta afterTick al final del tick (FEP #251 T2)", async () => {
+    const { store } = recordingJobStore();
+    const fielProvider = new InMemoryFielProvider();
+    fielProvider.set("AAA010101AAA", { cer: "cer", key: "key", password: "pass" });
+
+    const order: string[] = [];
+    const runDownload: RunDownload = async () => {
+      order.push("download");
+    };
+
+    const deps: AutoDownloadDeps = {
+      getAuthToken: async () => "token",
+      listEfirmas: async () => [{ rfc: "AAA010101AAA", hasPassword: true }],
+      fielProvider,
+      jobStore: store,
+    };
+
+    await createAutoDownloadTrigger(deps, runDownload, {
+      afterTick: async () => {
+        order.push("afterTick");
+      },
+    })();
+
+    expect(order).toEqual(["download", "afterTick"]);
+  });
+
+  it("no llama afterTick sin sesión (el tick retorna temprano)", async () => {
+    const { store } = recordingJobStore();
+    const afterTick = async () => {
+      throw new Error("afterTick no debe correr sin sesión");
+    };
+
+    const deps: AutoDownloadDeps = {
+      getAuthToken: async () => null,
+      listEfirmas: async () => [{ rfc: "AAA010101AAA", hasPassword: true }],
+      jobStore: store,
+    };
+
+    await createAutoDownloadTrigger(deps, async () => {}, { afterTick })();
+  });
 });

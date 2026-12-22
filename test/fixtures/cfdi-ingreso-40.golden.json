@@ -46,17 +46,26 @@
   "trasladados": [
     {
       "impuesto": "002",
-      "importe": 320
+      "importe": 320,
+      "base": 2000,
+      "tipoFactor": "Tasa",
+      "tasaOCuota": 0.16
     },
     {
       "impuesto": "003",
-      "importe": 51.2
+      "importe": 51.2,
+      "base": 320,
+      "tipoFactor": "Tasa",
+      "tasaOCuota": 0.16
     }
   ],
   "retenciones": [
     {
       "impuesto": "001",
-      "importe": 200
+      "importe": 200,
+      "base": 2000,
+      "tipoFactor": "Tasa",
+      "tasaOCuota": 0.1
     }
   ],
   "nomina": null,

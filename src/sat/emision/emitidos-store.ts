@@ -42,6 +42,8 @@ export interface EmitidosStore {
   save(uuid: string, xmlTimbrado: string, fecha: string): Promise<string>;
   /** Lista los nombres de archivo (`<uuid>.xml`) de un mes, ordenados. */
   list(mes: string): Promise<string[]>;
+  /** Lista los meses (`YYYY-MM`) que tienen emitidos guardados, ordenados. */
+  months(): Promise<string[]>;
   /** Lee (y descifra) un CFDI emitido guardado; null si no existe. */
   load(uuid: string, mes: string): Promise<string | null>;
   /** Borra un CFDI guardado (p. ej. tras validar con la descarga SAT). */
@@ -79,6 +81,18 @@ export class FileEmitidosStore implements EmitidosStore {
     try {
       const entries = await fs.readdir(dir);
       return entries.filter((e) => e.endsWith(".xml")).sort();
+    } catch {
+      return [];
+    }
+  }
+
+  async months(): Promise<string[]> {
+    try {
+      const entries = await fs.readdir(this.baseDir, { withFileTypes: true });
+      return entries
+        .filter((e) => e.isDirectory() && MES_RE.test(e.name))
+        .map((e) => e.name)
+        .sort();
     } catch {
       return [];
     }

@@ -56,6 +56,11 @@ export function conceptoImpuestos(c: ConceptoInput): number {
   return (c.traslados ?? []).reduce((sum, t) => sum + t.importe, 0);
 }
 
+/** Suma de retenciones de un concepto (0 si no hay). */
+export function conceptoRetenciones(c: ConceptoInput): number {
+  return (c.retenciones ?? []).reduce((sum, t) => sum + t.importe, 0);
+}
+
 function renderTraslado(t: TrasladoInput): string {
   const tasa =
     t.tipoFactor === 'Exento'
@@ -69,13 +74,27 @@ function renderTraslado(t: TrasladoInput): string {
   );
 }
 
+function renderRetencion(t: TrasladoInput): string {
+  // La retención SIEMPRE lleva TasaOCuota (el XSLT la exige: req, no opt).
+  return (
+    `<cfdi:Retencion Base="${formatAmount(t.base)}"` +
+    ` Impuesto="${escapeXml(t.impuesto)}"` +
+    ` TipoFactor="${t.tipoFactor}"` +
+    ` TasaOCuota="${formatTasa(t.tasaOCuota ?? 0)}"` +
+    ` Importe="${formatAmount(t.importe)}"/>`
+  );
+}
+
 function renderConcepto(c: ConceptoInput): string {
   const importe = conceptoImporte(c);
   const traslados = (c.traslados ?? []).map(renderTraslado).join('');
+  const retenciones = (c.retenciones ?? []).map(renderRetencion).join('');
+  // Concept-level: Traslados PRIMERO, Retenciones después (orden del Anexo 20).
+  const parts: string[] = [];
+  if (traslados.length > 0) parts.push(`<cfdi:Traslados>${traslados}</cfdi:Traslados>`);
+  if (retenciones.length > 0) parts.push(`<cfdi:Retenciones>${retenciones}</cfdi:Retenciones>`);
   const impuestos =
-    traslados.length > 0
-      ? `<cfdi:Impuestos><cfdi:Traslados>${traslados}</cfdi:Traslados></cfdi:Impuestos>`
-      : '';
+    parts.length > 0 ? `<cfdi:Impuestos>${parts.join('')}</cfdi:Impuestos>` : '';
   return (
     `<cfdi:Concepto ClaveProdServ="${escapeXml(c.claveProdServ)}"` +
     ` Cantidad="${formatAmount(c.cantidad)}"` +
@@ -119,22 +138,65 @@ function aggregateTraslados(conceptos: ConceptoInput[]): TrasladoAgg[] {
   return [...map.values()];
 }
 
+/**
+ * Agrega las retenciones a nivel comprobante (mismo agrupamiento que traslados:
+ * por Impuesto|TipoFactor|TasaOCuota).
+ */
+function aggregateRetenciones(conceptos: ConceptoInput[]): TrasladoAgg[] {
+  const map = new Map<string, TrasladoAgg>();
+  for (const c of conceptos) {
+    for (const t of c.retenciones ?? []) {
+      const key = `${t.impuesto}|${t.tipoFactor}|${t.tasaOCuota ?? ''}`;
+      const agg = map.get(key) ?? {
+        impuesto: t.impuesto,
+        tipoFactor: t.tipoFactor,
+        tasaOCuota: t.tasaOCuota,
+        base: 0,
+        importe: 0,
+      };
+      agg.base += t.base;
+      agg.importe += t.importe;
+      map.set(key, agg);
+    }
+  }
+  return [...map.values()];
+}
+
 /** Genera el XML del CFDI 4.0 (ingreso) con `Sello=""` (T5 lo reemplaza). */
 export function generateCfdiXml(input: FacturaInput): string {
   const subtotal = input.conceptos.reduce((sum, c) => sum + conceptoImporte(c), 0);
-  const totalImpuestos = input.conceptos.reduce(
+  const totalImpuestosTrasladados = input.conceptos.reduce(
     (sum, c) => sum + conceptoImpuestos(c),
     0,
   );
-  const total = subtotal + totalImpuestos;
+  const totalImpuestosRetenidos = input.conceptos.reduce(
+    (sum, c) => sum + conceptoRetenciones(c),
+    0,
+  );
+  const total = subtotal + totalImpuestosTrasladados - totalImpuestosRetenidos;
 
   const conceptos = input.conceptos.map(renderConcepto).join('');
 
-  const aggs = aggregateTraslados(input.conceptos);
-  const traslados = aggs.map(renderTraslado).join('');
-  const impuestos =
+  const trasladosAggs = aggregateTraslados(input.conceptos);
+  const traslados = trasladosAggs.map(renderTraslado).join('');
+  const retencionesAggs = aggregateRetenciones(input.conceptos);
+  const retenciones = retencionesAggs.map(renderRetencion).join('');
+
+  // Comprobante-level: Retenciones PRIMERO, Traslados después (orden del Anexo 20).
+  const impuestosParts: string[] = [];
+  if (retenciones.length > 0) impuestosParts.push(`<cfdi:Retenciones>${retenciones}</cfdi:Retenciones>`);
+  if (traslados.length > 0) impuestosParts.push(`<cfdi:Traslados>${traslados}</cfdi:Traslados>`);
+  const retAttr =
+    retenciones.length > 0
+      ? ` TotalImpuestosRetenidos="${formatAmount(totalImpuestosRetenidos)}"`
+      : '';
+  const trasAttr =
     traslados.length > 0
-      ? `<cfdi:Impuestos TotalImpuestosTrasladados="${formatAmount(totalImpuestos)}"><cfdi:Traslados>${traslados}</cfdi:Traslados></cfdi:Impuestos>`
+      ? ` TotalImpuestosTrasladados="${formatAmount(totalImpuestosTrasladados)}"`
+      : '';
+  const impuestos =
+    impuestosParts.length > 0
+      ? `<cfdi:Impuestos${retAttr}${trasAttr}>${impuestosParts.join('')}</cfdi:Impuestos>`
       : '';
 
   return [

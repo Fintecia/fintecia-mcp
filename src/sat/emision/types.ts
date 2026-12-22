@@ -50,6 +50,8 @@ export interface ConceptoInput {
   /** "01" | "02" | "03" (catálogo c_ObjetoImp). */
   objetoImp: string;
   traslados?: TrasladoInput[];
+  /** Impuestos retenidos (ISR/IVA retención) — mismo shape que `Traslado`. */
+  retenciones?: TrasladoInput[];
 }
 
 export interface FacturaInput {
@@ -75,5 +77,60 @@ export interface FacturaInput {
    * exige el atributo `Certificado` del CFDI). `generateCfdiXml` normaliza desde
    * PEM vía `certificadoToBase64`, así que acepta ambas formas.
    */
+  certificado: string;
+}
+
+/**
+ * Documento relacionado (factura PPD) dentro de un `pago20:Pago` del REC.
+ * Los importes (`impSaldoAnt`, `impPagado`, `impSaldoInsoluto`) y
+ * `numParcialidad` son DERIVADOS — nunca los aporta el usuario.
+ */
+export interface DoctoRelacionadoInput {
+  /** UUID de la factura PPD que se está pagando. */
+  idDocumento: string;
+  /** Moneda del documento relacionado (MonedaDR). */
+  monedaDR: string;
+  /** Tipo de cambio del pago respecto a MonedaDR (EquivalenciaDR, opcional). */
+  equivalenciaDR?: number;
+  /** Número de parcialidad (1 para el primer pago, +1 por cada REC previo). */
+  numParcialidad: number;
+  /** Saldo insoluto ANTES de este pago. */
+  impSaldoAnt: number;
+  /** Importe que se paga en este REC. */
+  impPagado: number;
+  /** Saldo insoluto DESPUÉS de este pago. */
+  impSaldoInsoluto: number;
+  /** Objeto de impuesto del documento (c_ObjetoImp, "02" típico). */
+  objetoImpDR: string;
+}
+
+/** Un pago dentro del complemento `pago20:Pagos` del REC. */
+export interface PagoInput {
+  /** Fecha del pago (ISO-8601, precisión de segundos). */
+  fechaPago: string;
+  formaDePagoP: string;
+  monedaP: string;
+  /** Tipo de cambio (opcional; requerido si MonedaP != MXN). */
+  tipoCambioP?: number;
+  monto: number;
+  numOperacion?: string;
+  doctosRelacionados: DoctoRelacionadoInput[];
+}
+
+/**
+ * Input del generador del REC (comprobante `TipoDeComprobante="P"`).
+ * SubTotal/Total son siempre 0 y Moneda siempre "XXX" — no van acá.
+ */
+export interface RecInput {
+  serie: string;
+  folio: string;
+  /** ISO-8601 con T (SAT exige precisión de segundos). */
+  fecha: string;
+  exportacion: string;
+  lugarExpedicion: string;
+  emisor: EmisorInput;
+  receptor: ReceptorInput;
+  pagos: PagoInput[];
+  noCertificado: string;
   certificado: string;
 }

@@ -30,10 +30,19 @@ import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
-import { FileRecurringStore, type RecurringStore } from "../fin/recurringStore.js";
+import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
+import { driftExceeds } from "../fin/autoEmit.js";
 import { resolveVersion } from "../version.js";
 import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
+import { registrarPago, SobrepagoError } from "../sat/emision/pagar.js";
+import {
+  findFacturaPpd,
+  makeLoadFacturaPpd,
+  makePagosPrevios,
+  listFacturasPpd,
+  validarPagoRequest,
+} from "../sat/emision/pagarPorts.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
@@ -135,6 +144,24 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   .efirma-status { font-size: 13px; margin: 4px 0 10px; }
   .efirma-status.ok { color: var(--success); }
   .efirma-status.warn { color: #B45309; }
+  .autoemit-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 6px 0; cursor: pointer; color: var(--text); }
+  .autoemit-toggle input { width: auto; margin: 0; }
+  input[type="number"], input[type="date"], select {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 14px; margin-bottom: 16px; background: #fff;
+    color: var(--text); font-family: inherit;
+  }
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; z-index: 50;
+  }
+  .modal-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 16px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    max-width: 440px; width: 100%; padding: 28px 24px 24px;
+    max-height: 90vh; overflow: auto;
+  }
 </style>
 </head><body>
 <div class="card">
@@ -157,6 +184,7 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <div id="efirmaList"></div>
   <button id="addFirma" class="btn btn-primary">Agregar otra e-firma</button>
   <button id="openRecurring" class="btn" style="margin-top:12px">Facturas recurrentes</button>
+  <button id="openEmitidas" class="btn" style="margin-top:12px">Facturas por cobrar (PPD)</button>
   <p class="hint">Ya puedes cerrar esta ventana y volver al agente para pedir tus facturas.</p>
   <div id="listOut" class="status"></div>
   </div>
@@ -186,6 +214,39 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <div id="recurringList"></div>
   <button id="backToEfirmas" class="btn" style="margin-top:12px">← Volver</button>
   <div id="recurringOut" class="status"></div>
+  </div>
+
+  <div id="screenEmitidas" style="display:none">
+  <div class="logo">F</div>
+  <h1>Facturas por cobrar (PPD)</h1>
+  <p class="subtitle">Facturas emitidas con método de pago PPD. Registrá un pago para emitir su REC.</p>
+  <div id="emitidasList"></div>
+  <button id="backToEfirmasFromEmitidas" class="btn" style="margin-top:12px">← Volver</button>
+  <div id="emitidasOut" class="status"></div>
+  </div>
+</div>
+
+<div id="pagoModal" class="modal-overlay" style="display:none">
+  <div class="modal-card">
+    <h1>Registrar pago</h1>
+    <p class="subtitle" id="pagoFacturaInfo"></p>
+    <label for="pagoMonto">Monto</label>
+    <input id="pagoMonto" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+    <button id="pagoMontoTotal" class="btn" style="margin-top:0">Usar total de la factura</button>
+    <label for="pagoFecha" style="margin-top:16px">Fecha de pago</label>
+    <input id="pagoFecha" type="date">
+    <label for="pagoForma">Forma de pago</label>
+    <select id="pagoForma">
+      <option value="01">01 — Efectivo</option>
+      <option value="02">02 — Cheque nominativo</option>
+      <option value="03" selected>03 — Transferencia electrónica de fondos</option>
+      <option value="04">04 — Tarjeta de crédito</option>
+      <option value="28">28 — Tarjeta de débito</option>
+      <option value="99">99 — Por definir</option>
+    </select>
+    <button id="pagoGuardar" class="btn btn-primary" style="margin-top:16px">Guardar</button>
+    <button id="pagoCancelar" class="btn" style="margin-top:12px">Cancelar</button>
+    <div id="pagoOut" class="status"></div>
   </div>
 </div>
 
@@ -261,7 +322,7 @@ $("f").addEventListener("submit", async (e) => {
   }
 });
 
-const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring"];
+const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring", "screenEmitidas"];
 function showScreen(id) {
   for (const s of screens) $(s).style.display = s === id ? "block" : "none";
 }
@@ -335,38 +396,112 @@ async function refreshRecurring() {
     body: JSON.stringify({ taxpayerRfc: rfc }),
   });
   const body = await res.json();
-  renderRecurring(body.invoices || [], rfc);
+  const local = await (await fetch("/api/recurring-local")).json();
+  renderRecurring(body.invoices || [], rfc, local.confirmed || []);
   showScreen("screenRecurring");
 }
 
-function renderRecurring(invoices, rfc) {
+function renderRecurring(invoices, rfc, confirmed) {
   const el = $("recurringList");
   el.innerHTML = "";
-  if (invoices.length === 0) {
+  const byRfc = new Map((confirmed || []).map((c) => [c.receptorRfc, c]));
+  const items = [...invoices];
+  for (const c of (confirmed || [])) {
+    if (!items.some((i) => i.counterpartyRfc === c.receptorRfc)) items.push(c);
+  }
+  if (items.length === 0) {
     status($("recurringOut"), "No se detectaron facturas recurrentes todavía.", "info");
     return;
   }
-  for (const inv of invoices) {
+  for (const inv of items) {
+    const rec = byRfc.get(inv.counterpartyRfc) || byRfc.get(inv.receptorRfc);
     const item = document.createElement("div");
     item.className = "efirma-item";
     const name = document.createElement("div");
     name.className = "efirma-rfc";
-    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc;
-    name.textContent = receptor + " · $" + inv.averageAmount + " · cada ~" + inv.intervalDays + " días";
+    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc || inv.receptorRfc;
+    const amount = rec ? rec.averageAmount : inv.averageAmount;
+    const interval = rec ? rec.intervalDays : inv.intervalDays;
+    name.textContent = receptor + " · $" + amount + " · cada ~" + interval + " días";
     item.appendChild(name);
-    const confirm = document.createElement("button");
-    confirm.className = "btn btn-primary";
-    confirm.textContent = "Confirmar";
-    confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
-    item.appendChild(confirm);
-    const ignore = document.createElement("button");
-    ignore.className = "btn";
-    ignore.textContent = "Ignorar";
-    ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
-    item.appendChild(ignore);
+
+    if (rec) {
+      // Confirmada: historial + toggle autoEmit + resolución de drift.
+      if (rec.lastEmittedDate) {
+        const last = document.createElement("div");
+        last.className = "efirma-status ok";
+        last.textContent = "última emisión: " + rec.lastEmittedDate;
+        item.appendChild(last);
+      }
+      const label = document.createElement("label");
+      label.className = "autoemit-toggle";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = rec.autoEmit === true;
+      cb.addEventListener("change", () => toggleAutoEmit(rec.receptorRfc, cb.checked));
+      const span = document.createElement("span");
+      span.textContent = "Auto-emitir al vencer";
+      label.appendChild(cb);
+      label.appendChild(span);
+      item.appendChild(label);
+
+      if (rec.drift && !rec.lastEmittedDate) {
+        const warn = document.createElement("div");
+        warn.className = "efirma-status warn";
+        warn.textContent = "⚠ Monto fuera de rango — revisá o descartá.";
+        item.appendChild(warn);
+        const edit = document.createElement("button");
+        edit.className = "btn";
+        edit.textContent = "Editar monto";
+        edit.addEventListener("click", () => editAmount(rec));
+        item.appendChild(edit);
+        const discard = document.createElement("button");
+        discard.className = "btn";
+        discard.textContent = "Descartar";
+        discard.addEventListener("click", () => recurringAction("ignore", rec, rfc));
+        item.appendChild(discard);
+      }
+    } else {
+      const confirm = document.createElement("button");
+      confirm.className = "btn btn-primary";
+      confirm.textContent = "Confirmar";
+      confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
+      item.appendChild(confirm);
+      const ignore = document.createElement("button");
+      ignore.className = "btn";
+      ignore.textContent = "Ignorar";
+      ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
+      item.appendChild(ignore);
+    }
     el.appendChild(item);
   }
   status($("recurringOut"), "", "info");
+}
+
+function toggleAutoEmit(receptorRfc, autoEmit) {
+  fetch("/api/recurring-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "toggle-autoEmit", receptorRfc, autoEmit }),
+  }).then((r) => r.json()).then((b) => {
+    status($("recurringOut"), b.ok ? "Auto-emisión actualizada." : "No se pudo actualizar: " + (b.error || "error"), b.ok ? "ok" : "err");
+  });
+}
+
+function editAmount(rec) {
+  const receptor = (rec.prefill && rec.prefill.receptorNombre) || rec.receptorRfc;
+  const value = prompt("Nuevo monto promedio para " + receptor + ":", String(rec.averageAmount));
+  if (value === null) return;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) { status($("recurringOut"), "Monto inválido.", "err"); return; }
+  fetch("/api/recurring-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "edit", receptorRfc: rec.receptorRfc, averageAmount: amount }),
+  }).then((r) => r.json()).then((b) => {
+    if (b.ok) { status($("recurringOut"), "Monto actualizado.", "ok"); refreshRecurring(); }
+    else status($("recurringOut"), "No se pudo actualizar: " + (b.error || "error"), "err");
+  });
 }
 
 async function recurringAction(action, inv, rfc) {
@@ -375,15 +510,116 @@ async function recurringAction(action, inv, rfc) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       action,
-      receptorRfc: inv.counterpartyRfc,
+      receptorRfc: inv.counterpartyRfc || inv.receptorRfc,
+      emisorRfc: rfc,
       intervalDays: inv.intervalDays,
       averageAmount: inv.averageAmount,
       lastDate: inv.lastDate,
+      prefill: inv.prefill,
     }),
   });
   const body = await res.json();
   status($("recurringOut"), action === "confirm" ? "Factura recurrente confirmada." : "Factura recurrente ignorada.", body.ok ? "ok" : "err");
+  if (body.ok) refreshRecurring();
 }
+
+$("openEmitidas").addEventListener("click", () => refreshEmitidas());
+$("backToEfirmasFromEmitidas").addEventListener("click", () => refreshList());
+
+let pagoFactura = null; // { uuid, total, saldoInsoluto }
+
+const fmtMonto = (n) => (Number(n) || 0).toFixed(2);
+const hoyYmd = () => {
+  const d = new Date();
+  const pad = (x) => String(x).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+};
+
+async function refreshEmitidas() {
+  status($("emitidasOut"), "Buscando facturas PPD…", "info");
+  const res = await fetch("/api/facturas-ppd");
+  if (res.status === 401) {
+    status($("emitidasOut"), "Inicia sesión primero.", "err");
+    showScreen("screenEmitidas");
+    return;
+  }
+  const body = await res.json();
+  renderEmitidas(body.facturas || []);
+  showScreen("screenEmitidas");
+}
+
+function renderEmitidas(facturas) {
+  const el = $("emitidasList");
+  el.innerHTML = "";
+  if (facturas.length === 0) {
+    status($("emitidasOut"), "No hay facturas PPD emitidas todavía.", "info");
+    return;
+  }
+  for (const f of facturas) {
+    const item = document.createElement("div");
+    item.className = "efirma-item";
+    const name = document.createElement("div");
+    name.className = "efirma-rfc";
+    name.textContent = (f.receptorNombre || f.receptorRfc) + " · " + f.receptorRfc;
+    const detail = document.createElement("div");
+    detail.className = "efirma-status";
+    detail.textContent = "total $" + fmtMonto(f.total) + " · saldo $" + fmtMonto(f.saldoInsoluto);
+    const btn = document.createElement("button");
+    btn.className = "btn btn-primary";
+    btn.textContent = "Registrar pago";
+    btn.addEventListener("click", () => abrirPago(f));
+    item.appendChild(name);
+    item.appendChild(detail);
+    item.appendChild(btn);
+    el.appendChild(item);
+  }
+  status($("emitidasOut"), "", "info");
+}
+
+function abrirPago(factura) {
+  pagoFactura = factura;
+  $("pagoFacturaInfo").textContent =
+    "Factura " + factura.uuid + " — saldo $" + fmtMonto(factura.saldoInsoluto);
+  $("pagoMonto").value = "";
+  $("pagoFecha").value = hoyYmd();
+  $("pagoForma").value = "03";
+  status($("pagoOut"), "", "info");
+  $("pagoModal").style.display = "flex";
+}
+
+function cerrarPago() {
+  $("pagoModal").style.display = "none";
+  pagoFactura = null;
+}
+
+$("pagoMontoTotal").addEventListener("click", () => {
+  if (pagoFactura) $("pagoMonto").value = pagoFactura.saldoInsoluto;
+});
+$("pagoCancelar").addEventListener("click", cerrarPago);
+$("pagoGuardar").addEventListener("click", async () => {
+  if (!pagoFactura) return;
+  const monto = Number($("pagoMonto").value);
+  const fechaPago = $("pagoFecha").value;
+  const formaDePagoP = $("pagoForma").value;
+  status($("pagoOut"), "Emitiendo REC…", "info");
+  try {
+    const res = await fetch("/api/registrar-pago", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ facturaUuid: pagoFactura.uuid, monto, fechaPago, formaDePagoP }),
+    });
+    const body = await res.json();
+    if (body.ok) {
+      cerrarPago();
+      await refreshEmitidas();
+      status($("emitidasOut"), "REC emitido · UUID " + body.uuid, "ok");
+    } else {
+      status($("pagoOut"), "No se pudo: " + (body.error || "error"), "err");
+    }
+  } catch (err) {
+    status($("pagoOut"), "No se pudo: " + String(err), "err");
+  }
+});
 </script></body></html>`;
 }
 
@@ -676,6 +912,29 @@ export async function startOnboardServer(
           return;
         }
 
+        // FEP #251 T3 — estado LOCAL de las facturas recurrentes confirmadas
+        // (toggle autoEmit + última emisión + drift), para que la UI las muestre
+        // junto a los borradores del backend. `drift` usa la misma guard pura
+        // que el auto-emit (autoEmit.driftExceeds), así la UI refleja el skip.
+        if (req.method === "GET" && req.url === "/api/recurring-local") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const state = await recurring.load();
+            send(200, {
+              confirmed: state.confirmed.map((rec) => ({
+                ...rec,
+                drift: driftExceeds(rec),
+              })),
+            });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
         // FEP #246 — lista las facturas recurrentes (proxy al backend) y
         // confirmar/ignorar (acción LOCAL sobre el store de recurrentes).
         if (req.method === "POST" && req.url === "/api/recurring-invoices") {
@@ -701,23 +960,49 @@ export async function startOnboardServer(
             const body = JSON.parse(raw) as {
               action?: string;
               receptorRfc?: string;
+              emisorRfc?: string;
               intervalDays?: number;
               averageAmount?: number;
               lastDate?: string;
+              prefill?: unknown;
+              autoEmit?: boolean;
             };
             const receptorRfc = (body.receptorRfc ?? "").toUpperCase();
             if (body.action === "confirm") {
               const state = await recurring.confirm({
                 receptorRfc,
+                emisorRfc: (body.emisorRfc ?? "").toUpperCase(),
                 intervalDays: Number(body.intervalDays ?? 0),
                 averageAmount: Number(body.averageAmount ?? 0),
                 lastDate: String(body.lastDate ?? ""),
                 confirmedAt: new Date().toISOString(),
+                prefill: body.prefill as RecurringInvoicePrefill | undefined,
+                autoEmit: body.autoEmit === true,
               });
               send(200, { ok: true, confirmed: state.confirmed });
             } else if (body.action === "ignore") {
               const state = await recurring.ignore(receptorRfc);
               send(200, { ok: true, ignored: state.ignored });
+            } else if (body.action === "toggle-autoEmit") {
+              // FEP #251 T3: prende/apaga el auto-emit de una factura confirmada.
+              const state = await recurring.setAutoEmit(receptorRfc, body.autoEmit === true);
+              send(200, { ok: true, confirmed: state.confirmed });
+            } else if (body.action === "edit") {
+              // FEP #251 T3: resolución de drift — actualiza el monto promedio
+              // (conserva el prefill ya persistido) vía `confirm`.
+              const state = await recurring.load();
+              const existing = state.confirmed.find((c) => c.receptorRfc === receptorRfc);
+              if (!existing) {
+                send(404, { ok: false, error: "factura no confirmada" });
+                return;
+              }
+              const amount = Number(body.averageAmount);
+              const updated = {
+                ...existing,
+                averageAmount: Number.isFinite(amount) ? amount : existing.averageAmount,
+              };
+              const next = await recurring.confirm(updated);
+              send(200, { ok: true, confirmed: next.confirmed });
             } else {
               send(400, { ok: false, error: "invalid action" });
             }
@@ -1217,6 +1502,122 @@ export async function startOnboardServer(
             send(200, { autoDownload: settings });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Facturas PPD emitidas (S7) — listado LOCAL para la UI de "registrar
+        // pago": uuid, total, saldo insoluto y receptor. Sin backend (el store
+        // de emitidos es la ventana corta local).
+        if (req.method === "GET" && req.url === "/api/facturas-ppd") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const emitidosStore = new FileEmitidosStore(undefined, cifrado);
+            const facturas = await listFacturasPpd(emitidosStore);
+            send(200, { facturas });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Registrar pago (FEP #251 S7): emite el REC del pago de una factura
+        // PPD. El MCP firma local (CSD), timbra vía backend, guarda local y
+        // devuelve el UUID del REC. Loopback + session, igual que `/api/emitir`.
+        if (req.method === "POST" && req.url === "/api/registrar-pago") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (!emitirLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
+            return;
+          }
+          try {
+            const raw = JSON.parse(await readBody(req)) as Record<string, unknown>;
+            const emitidosStore = new FileEmitidosStore(undefined, cifrado);
+
+            const facturaUuid =
+              typeof raw.facturaUuid === "string" ? raw.facturaUuid.trim() : "";
+            const factura = facturaUuid
+              ? await findFacturaPpd(emitidosStore, facturaUuid)
+              : null;
+            if (!factura) {
+              send(404, { ok: false, error: "factura PPD no encontrada" });
+              return;
+            }
+
+            // Saldo insoluto actual (total − Σ RECs previos) para el rechazo de
+            // sobrepago ANTES de gastar un folio del PAC.
+            const previos = await makePagosPrevios(emitidosStore)(facturaUuid);
+            const saldo =
+              Math.round(
+                (factura.total - previos.reduce((s, m) => s + m, 0)) * 100,
+              ) / 100;
+
+            const parsed = validarPagoRequest(raw, saldo);
+            if (!parsed.ok) {
+              send(400, { ok: false, error: parsed.error });
+              return;
+            }
+            const pago = parsed.value;
+
+            // Normaliza fecha "YYYY-MM-DD" (del input date) a la precisión de
+            // segundos que exige el SAT para FechaPago.
+            const fechaPago = /^\d{4}-\d{2}-\d{2}$/.test(pago.fechaPago)
+              ? `${pago.fechaPago}T00:00:00`
+              : pago.fechaPago;
+
+            const fielProvider = new KeychainFielProvider(store, keychain);
+            const idempotencyKey =
+              `pago:${pago.facturaUuid}:${fechaPago}:${pago.formaDePagoP}:` +
+              pago.monto.toFixed(2);
+
+            const result = await registrarPago(
+              {
+                emisorRfc: factura.emisorRfc,
+                emisorRegimenFiscal: factura.emisorRegimenFiscal,
+                facturaPpdUuid: pago.facturaUuid,
+                pago: {
+                  fechaPago,
+                  formaDePagoP: pago.formaDePagoP,
+                  monedaP: "MXN",
+                  monto: pago.monto,
+                },
+                exportacion: factura.exportacion ?? "01",
+                lugarExpedicion: factura.lugarExpedicion ?? "",
+                serie: "P",
+                idempotencyKey,
+              },
+              {
+                loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+                loadFacturaPpd: makeLoadFacturaPpd(emitidosStore),
+                pagosPrevios: makePagosPrevios(emitidosStore),
+                stamp: makeStampViaBackend({
+                  baseUrl: API_BASE_URL,
+                  taxpayerRfc: factura.emisorRfc,
+                  getAuthToken: async () =>
+                    session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+                }),
+                emitidosStore,
+                idempotency: new FileIdempotencyStore(),
+              },
+            );
+
+            send(200, {
+              ok: true,
+              uuid: result.uuid,
+              idempotentReplay: result.idempotentReplay,
+            });
+          } catch (err) {
+            if (err instanceof SobrepagoError) {
+              send(400, { ok: false, error: err.message });
+            } else {
+              send(400, { ok: false, error: (err as Error).message });
+            }
           }
           return;
         }
