@@ -308,6 +308,12 @@ function parseTrasladados(impuestos: Record<string, any> | null | undefined): Ta
   return list.slice(0, MAX_PER_TAX_ENTRIES).map((t: Record<string, any>) => ({
     impuesto: t["@_Impuesto"] || "",
     importe: parseFloat(t["@_Importe"]) || 0,
+    base: parseFloat(t["@_Base"]) || 0,
+    tipoFactor: t["@_TipoFactor"] || "",
+    tasaOCuota:
+      t["@_TipoFactor"] === "Exento" || t["@_TasaOCuota"] === undefined
+        ? null
+        : parseFloat(t["@_TasaOCuota"]),
   }));
 }
 
@@ -322,6 +328,12 @@ function parseRetenciones(impuestos: Record<string, any> | null | undefined): Ta
   return list.slice(0, MAX_PER_TAX_ENTRIES).map((t: Record<string, any>) => ({
     impuesto: t["@_Impuesto"] || "",
     importe: parseFloat(t["@_Importe"]) || 0,
+    base: parseFloat(t["@_Base"]) || 0,
+    tipoFactor: t["@_TipoFactor"] || "",
+    tasaOCuota:
+      t["@_TipoFactor"] === "Exento" || t["@_TasaOCuota"] === undefined
+        ? null
+        : parseFloat(t["@_TasaOCuota"]),
   }));
 }
 

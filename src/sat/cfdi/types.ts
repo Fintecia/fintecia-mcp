@@ -26,6 +26,9 @@ export interface NominaComplemento {
 export interface TaxLine {
   impuesto: string;
   importe: number;
+  base: number;
+  tipoFactor: string;
+  tasaOCuota: number | null;
 }
 
 export interface Concepto {
