@@ -280,7 +280,7 @@ export default function EmitirScreen() {
             {/* Emisor */}
             <View className="relative z-40 gap-3 rounded-2xl border border-border bg-card p-5">
               <Text className="text-sm font-bold text-foreground">Emisor</Text>
-              <View>
+              <View className="relative z-50">
                 <Text className="mb-1.5 text-sm font-semibold text-foreground">Régimen fiscal</Text>
                 <Combobox
                   options={regimenOptions}

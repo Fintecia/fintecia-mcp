@@ -44,5 +44,9 @@ export function startAutoDownload(
     void trigger().catch((err) => opts.onError?.(err));
   }, intervalMs);
 
+  // Fuego inmediato al habilitar (issue #86): descarga en ese momento, no
+  // recién tras el primer tick del intervalo.
+  void trigger().catch((err) => opts.onError?.(err));
+
   return { stop: () => clearIntervalFn(timer) };
 }
