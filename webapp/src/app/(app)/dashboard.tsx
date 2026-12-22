@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/ca
 import { useFinancials } from '@/lib/financials';
 import { formatMxn, moneyAmount } from '@/lib/money';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { useUpdateNotice } from '@/lib/use-update';
 
 /**
  * Dashboard (home) — hub de métricas financieras (Tu dinero / Lo que ganaste /
@@ -15,6 +16,7 @@ import { useTaxpayer } from '@/lib/taxpayer-context';
 export default function DashboardScreen() {
   const { effectiveRfc } = useTaxpayer();
   const { data: financials, loading: finLoading } = useFinancials(effectiveRfc);
+  const update = useUpdateNotice();
 
   const balances = financials?.balances;
   const assets = moneyAmount(balances?.assets);
@@ -31,6 +33,16 @@ export default function DashboardScreen() {
   return (
     <ScrollView className="flex-1 bg-background">
       <View className="mx-auto w-full max-w-5xl px-6 py-8">
+        {update ? (
+          <View className="mb-6 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3">
+            <Text className="text-sm font-semibold text-foreground">
+              Hay una versión nueva de Fintecia (v{update.installed} → v{update.latest}).
+            </Text>
+            <Text variant="muted" className="mt-1 text-xs">
+              Descargala en github.com/Fintecia/fintecia-mcp/releases
+            </Text>
+          </View>
+        ) : null}
         {/* Métricas financieras (S5) */}
         <View className="mb-8 gap-3">
           <Text className="text-sm font-bold text-foreground">Tu panorama</Text>
