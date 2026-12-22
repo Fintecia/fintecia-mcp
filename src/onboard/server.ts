@@ -35,6 +35,14 @@ import { driftExceeds } from "../fin/autoEmit.js";
 import { resolveVersion } from "../version.js";
 import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
+import { registrarPago, SobrepagoError } from "../sat/emision/pagar.js";
+import {
+  findFacturaPpd,
+  makeLoadFacturaPpd,
+  makePagosPrevios,
+  listFacturasPpd,
+  validarPagoRequest,
+} from "../sat/emision/pagarPorts.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
@@ -138,6 +146,22 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   .efirma-status.warn { color: #B45309; }
   .autoemit-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 6px 0; cursor: pointer; color: var(--text); }
   .autoemit-toggle input { width: auto; margin: 0; }
+  input[type="number"], input[type="date"], select {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 14px; margin-bottom: 16px; background: #fff;
+    color: var(--text); font-family: inherit;
+  }
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; z-index: 50;
+  }
+  .modal-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 16px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    max-width: 440px; width: 100%; padding: 28px 24px 24px;
+    max-height: 90vh; overflow: auto;
+  }
 </style>
 </head><body>
 <div class="card">
@@ -160,6 +184,7 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <div id="efirmaList"></div>
   <button id="addFirma" class="btn btn-primary">Agregar otra e-firma</button>
   <button id="openRecurring" class="btn" style="margin-top:12px">Facturas recurrentes</button>
+  <button id="openEmitidas" class="btn" style="margin-top:12px">Facturas por cobrar (PPD)</button>
   <p class="hint">Ya puedes cerrar esta ventana y volver al agente para pedir tus facturas.</p>
   <div id="listOut" class="status"></div>
   </div>
@@ -189,6 +214,39 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <div id="recurringList"></div>
   <button id="backToEfirmas" class="btn" style="margin-top:12px">← Volver</button>
   <div id="recurringOut" class="status"></div>
+  </div>
+
+  <div id="screenEmitidas" style="display:none">
+  <div class="logo">F</div>
+  <h1>Facturas por cobrar (PPD)</h1>
+  <p class="subtitle">Facturas emitidas con método de pago PPD. Registrá un pago para emitir su REC.</p>
+  <div id="emitidasList"></div>
+  <button id="backToEfirmasFromEmitidas" class="btn" style="margin-top:12px">← Volver</button>
+  <div id="emitidasOut" class="status"></div>
+  </div>
+</div>
+
+<div id="pagoModal" class="modal-overlay" style="display:none">
+  <div class="modal-card">
+    <h1>Registrar pago</h1>
+    <p class="subtitle" id="pagoFacturaInfo"></p>
+    <label for="pagoMonto">Monto</label>
+    <input id="pagoMonto" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+    <button id="pagoMontoTotal" class="btn" style="margin-top:0">Usar total de la factura</button>
+    <label for="pagoFecha" style="margin-top:16px">Fecha de pago</label>
+    <input id="pagoFecha" type="date">
+    <label for="pagoForma">Forma de pago</label>
+    <select id="pagoForma">
+      <option value="01">01 — Efectivo</option>
+      <option value="02">02 — Cheque nominativo</option>
+      <option value="03" selected>03 — Transferencia electrónica de fondos</option>
+      <option value="04">04 — Tarjeta de crédito</option>
+      <option value="28">28 — Tarjeta de débito</option>
+      <option value="99">99 — Por definir</option>
+    </select>
+    <button id="pagoGuardar" class="btn btn-primary" style="margin-top:16px">Guardar</button>
+    <button id="pagoCancelar" class="btn" style="margin-top:12px">Cancelar</button>
+    <div id="pagoOut" class="status"></div>
   </div>
 </div>
 
@@ -264,7 +322,7 @@ $("f").addEventListener("submit", async (e) => {
   }
 });
 
-const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring"];
+const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring", "screenEmitidas"];
 function showScreen(id) {
   for (const s of screens) $(s).style.display = s === id ? "block" : "none";
 }
@@ -464,6 +522,104 @@ async function recurringAction(action, inv, rfc) {
   status($("recurringOut"), action === "confirm" ? "Factura recurrente confirmada." : "Factura recurrente ignorada.", body.ok ? "ok" : "err");
   if (body.ok) refreshRecurring();
 }
+
+$("openEmitidas").addEventListener("click", () => refreshEmitidas());
+$("backToEfirmasFromEmitidas").addEventListener("click", () => refreshList());
+
+let pagoFactura = null; // { uuid, total, saldoInsoluto }
+
+const fmtMonto = (n) => (Number(n) || 0).toFixed(2);
+const hoyYmd = () => {
+  const d = new Date();
+  const pad = (x) => String(x).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+};
+
+async function refreshEmitidas() {
+  status($("emitidasOut"), "Buscando facturas PPD…", "info");
+  const res = await fetch("/api/facturas-ppd");
+  if (res.status === 401) {
+    status($("emitidasOut"), "Inicia sesión primero.", "err");
+    showScreen("screenEmitidas");
+    return;
+  }
+  const body = await res.json();
+  renderEmitidas(body.facturas || []);
+  showScreen("screenEmitidas");
+}
+
+function renderEmitidas(facturas) {
+  const el = $("emitidasList");
+  el.innerHTML = "";
+  if (facturas.length === 0) {
+    status($("emitidasOut"), "No hay facturas PPD emitidas todavía.", "info");
+    return;
+  }
+  for (const f of facturas) {
+    const item = document.createElement("div");
+    item.className = "efirma-item";
+    const name = document.createElement("div");
+    name.className = "efirma-rfc";
+    name.textContent = (f.receptorNombre || f.receptorRfc) + " · " + f.receptorRfc;
+    const detail = document.createElement("div");
+    detail.className = "efirma-status";
+    detail.textContent = "total $" + fmtMonto(f.total) + " · saldo $" + fmtMonto(f.saldoInsoluto);
+    const btn = document.createElement("button");
+    btn.className = "btn btn-primary";
+    btn.textContent = "Registrar pago";
+    btn.addEventListener("click", () => abrirPago(f));
+    item.appendChild(name);
+    item.appendChild(detail);
+    item.appendChild(btn);
+    el.appendChild(item);
+  }
+  status($("emitidasOut"), "", "info");
+}
+
+function abrirPago(factura) {
+  pagoFactura = factura;
+  $("pagoFacturaInfo").textContent =
+    "Factura " + factura.uuid + " — saldo $" + fmtMonto(factura.saldoInsoluto);
+  $("pagoMonto").value = "";
+  $("pagoFecha").value = hoyYmd();
+  $("pagoForma").value = "03";
+  status($("pagoOut"), "", "info");
+  $("pagoModal").style.display = "flex";
+}
+
+function cerrarPago() {
+  $("pagoModal").style.display = "none";
+  pagoFactura = null;
+}
+
+$("pagoMontoTotal").addEventListener("click", () => {
+  if (pagoFactura) $("pagoMonto").value = pagoFactura.saldoInsoluto;
+});
+$("pagoCancelar").addEventListener("click", cerrarPago);
+$("pagoGuardar").addEventListener("click", async () => {
+  if (!pagoFactura) return;
+  const monto = Number($("pagoMonto").value);
+  const fechaPago = $("pagoFecha").value;
+  const formaDePagoP = $("pagoForma").value;
+  status($("pagoOut"), "Emitiendo REC…", "info");
+  try {
+    const res = await fetch("/api/registrar-pago", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ facturaUuid: pagoFactura.uuid, monto, fechaPago, formaDePagoP }),
+    });
+    const body = await res.json();
+    if (body.ok) {
+      cerrarPago();
+      await refreshEmitidas();
+      status($("emitidasOut"), "REC emitido · UUID " + body.uuid, "ok");
+    } else {
+      status($("pagoOut"), "No se pudo: " + (body.error || "error"), "err");
+    }
+  } catch (err) {
+    status($("pagoOut"), "No se pudo: " + String(err), "err");
+  }
+});
 </script></body></html>`;
 }
 
@@ -1346,6 +1502,122 @@ export async function startOnboardServer(
             send(200, { autoDownload: settings });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Facturas PPD emitidas (S7) — listado LOCAL para la UI de "registrar
+        // pago": uuid, total, saldo insoluto y receptor. Sin backend (el store
+        // de emitidos es la ventana corta local).
+        if (req.method === "GET" && req.url === "/api/facturas-ppd") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const emitidosStore = new FileEmitidosStore(undefined, cifrado);
+            const facturas = await listFacturasPpd(emitidosStore);
+            send(200, { facturas });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Registrar pago (FEP #251 S7): emite el REC del pago de una factura
+        // PPD. El MCP firma local (CSD), timbra vía backend, guarda local y
+        // devuelve el UUID del REC. Loopback + session, igual que `/api/emitir`.
+        if (req.method === "POST" && req.url === "/api/registrar-pago") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          if (!emitirLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
+            return;
+          }
+          try {
+            const raw = JSON.parse(await readBody(req)) as Record<string, unknown>;
+            const emitidosStore = new FileEmitidosStore(undefined, cifrado);
+
+            const facturaUuid =
+              typeof raw.facturaUuid === "string" ? raw.facturaUuid.trim() : "";
+            const factura = facturaUuid
+              ? await findFacturaPpd(emitidosStore, facturaUuid)
+              : null;
+            if (!factura) {
+              send(404, { ok: false, error: "factura PPD no encontrada" });
+              return;
+            }
+
+            // Saldo insoluto actual (total − Σ RECs previos) para el rechazo de
+            // sobrepago ANTES de gastar un folio del PAC.
+            const previos = await makePagosPrevios(emitidosStore)(facturaUuid);
+            const saldo =
+              Math.round(
+                (factura.total - previos.reduce((s, m) => s + m, 0)) * 100,
+              ) / 100;
+
+            const parsed = validarPagoRequest(raw, saldo);
+            if (!parsed.ok) {
+              send(400, { ok: false, error: parsed.error });
+              return;
+            }
+            const pago = parsed.value;
+
+            // Normaliza fecha "YYYY-MM-DD" (del input date) a la precisión de
+            // segundos que exige el SAT para FechaPago.
+            const fechaPago = /^\d{4}-\d{2}-\d{2}$/.test(pago.fechaPago)
+              ? `${pago.fechaPago}T00:00:00`
+              : pago.fechaPago;
+
+            const fielProvider = new KeychainFielProvider(store, keychain);
+            const idempotencyKey =
+              `pago:${pago.facturaUuid}:${fechaPago}:${pago.formaDePagoP}:` +
+              pago.monto.toFixed(2);
+
+            const result = await registrarPago(
+              {
+                emisorRfc: factura.emisorRfc,
+                emisorRegimenFiscal: factura.emisorRegimenFiscal,
+                facturaPpdUuid: pago.facturaUuid,
+                pago: {
+                  fechaPago,
+                  formaDePagoP: pago.formaDePagoP,
+                  monedaP: "MXN",
+                  monto: pago.monto,
+                },
+                exportacion: factura.exportacion ?? "01",
+                lugarExpedicion: factura.lugarExpedicion ?? "",
+                serie: "P",
+                idempotencyKey,
+              },
+              {
+                loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+                loadFacturaPpd: makeLoadFacturaPpd(emitidosStore),
+                pagosPrevios: makePagosPrevios(emitidosStore),
+                stamp: makeStampViaBackend({
+                  baseUrl: API_BASE_URL,
+                  taxpayerRfc: factura.emisorRfc,
+                  getAuthToken: async () =>
+                    session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+                }),
+                emitidosStore,
+                idempotency: new FileIdempotencyStore(),
+              },
+            );
+
+            send(200, {
+              ok: true,
+              uuid: result.uuid,
+              idempotentReplay: result.idempotentReplay,
+            });
+          } catch (err) {
+            if (err instanceof SobrepagoError) {
+              send(400, { ok: false, error: err.message });
+            } else {
+              send(400, { ok: false, error: (err as Error).message });
+            }
           }
           return;
         }
