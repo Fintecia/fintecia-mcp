@@ -30,7 +30,7 @@ import { buildFacturaPdf } from "../sat/emision/pdf.js";
 import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
-import { FileRecurringStore, type RecurringStore } from "../fin/recurringStore.js";
+import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
 import { resolveVersion } from "../version.js";
 import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
@@ -379,6 +379,7 @@ async function recurringAction(action, inv, rfc) {
       intervalDays: inv.intervalDays,
       averageAmount: inv.averageAmount,
       lastDate: inv.lastDate,
+      prefill: inv.prefill,
     }),
   });
   const body = await res.json();
@@ -704,6 +705,8 @@ export async function startOnboardServer(
               intervalDays?: number;
               averageAmount?: number;
               lastDate?: string;
+              prefill?: unknown;
+              autoEmit?: boolean;
             };
             const receptorRfc = (body.receptorRfc ?? "").toUpperCase();
             if (body.action === "confirm") {
@@ -713,6 +716,8 @@ export async function startOnboardServer(
                 averageAmount: Number(body.averageAmount ?? 0),
                 lastDate: String(body.lastDate ?? ""),
                 confirmedAt: new Date().toISOString(),
+                prefill: body.prefill as RecurringInvoicePrefill | undefined,
+                autoEmit: body.autoEmit === true,
               });
               send(200, { ok: true, confirmed: state.confirmed });
             } else if (body.action === "ignore") {

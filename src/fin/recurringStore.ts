@@ -13,12 +13,49 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
+/** Tax line del pre-fill (wire shape de mvp detectRecurring). */
+export interface RecurringTaxLine {
+  impuesto: string;
+  importe: number;
+}
+
+/** Concepto proyectado del pre-fill (sin base/tasa). */
+export interface RecurringConcepto {
+  claveProdServ: string;
+  cantidad: number;
+  claveUnidad: string;
+  descripcion: string;
+  valorUnitario: number;
+  objetoImp: string | null;
+  traslados: RecurringTaxLine[];
+  retenciones: RecurringTaxLine[];
+}
+
+/** Pre-fill completo del borrador (wire shape de mvp detectRecurring). */
+export interface RecurringInvoicePrefill {
+  receptorNombre: string | null;
+  receptorCodigoPostal: string | null;
+  receptorRegimenFiscalReceptor: string | null;
+  receptorUsoCFDI: string | null;
+  formaPago: string | null;
+  metodoPago: string | null;
+  moneda: string;
+  lugarExpedicion: string | null;
+  conceptos: RecurringConcepto[];
+}
+
 export interface RecurringInvoiceRecord {
   receptorRfc: string;
   intervalDays: number;
   averageAmount: number;
   lastDate: string;
   confirmedAt: string;
+  /** Pre-fill completo persistido (FEP #251 — ya no se descarta). */
+  prefill?: RecurringInvoicePrefill;
+  /** Auto-emitir al vencer (default OFF). */
+  autoEmit?: boolean;
+  /** Fecha de la última emisión automática (idempotencia). */
+  lastEmittedDate?: string;
 }
 
 export interface RecurringState {
@@ -67,7 +104,7 @@ export class FileRecurringStore implements RecurringStore {
     const state = await this.load();
     state.confirmed = [
       ...state.confirmed.filter((c) => c.receptorRfc !== rec.receptorRfc),
-      rec,
+      { ...rec, autoEmit: rec.autoEmit === true },
     ];
     state.ignored = state.ignored.filter((r) => r !== rec.receptorRfc);
     await this.write(state);

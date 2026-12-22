@@ -99,6 +99,16 @@ export const TOOLS: ToolDef[] = [
       intervalDays: z.number().optional().describe("Días entre facturas (confirm)."),
       averageAmount: z.number().optional().describe("Monto promedio (confirm)."),
       lastDate: z.string().optional().describe("Última fecha YYYY-MM-DD (confirm)."),
+      prefill: z
+        .unknown()
+        .optional()
+        .describe(
+          "Pre-fill completo del borrador (receptor + conceptos + forma/método) tal cual lo devuelve 'list'; pasalo verbatim en 'confirm' para no perderlo.",
+        ),
+      autoEmit: z
+        .boolean()
+        .optional()
+        .describe("Auto-emitir esta factura recurrente cuando venza (default false)."),
     }),
     annotations: { readOnlyHint: true },
   },

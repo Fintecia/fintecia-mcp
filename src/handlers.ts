@@ -46,7 +46,7 @@ import {
   FileEmitidosStore,
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
-import { FileRecurringStore, type RecurringStore } from "./fin/recurringStore.js";
+import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -426,6 +426,8 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
         averageAmount: Number(input.averageAmount ?? 0),
         lastDate: String(input.lastDate ?? ""),
         confirmedAt: new Date().toISOString(),
+        prefill: input.prefill as RecurringInvoicePrefill | undefined,
+        autoEmit: input.autoEmit === true,
       });
       return json({ ok: true, confirmed: state.confirmed });
     }
