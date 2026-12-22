@@ -47,6 +47,7 @@ import {
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
+import { runAutoEmit } from "./fin/autoEmitRun.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -858,6 +859,82 @@ export function createAutoDownloadController(
   let loop: AutoDownloadLoop | null = null;
   let settings: AutoDownloadSettings = readAutoDownloadSettings();
 
+  // Step de auto-emisión (FEP #251 T2): al final de cada tick de descarga,
+  // emite las facturas recurrentes vencidas con `autoEmit`. Un error acá NO
+  // rompe el loop de descarga (se reporta por telemetry `auto_emit_error`).
+  const autoEmitStep = async (): Promise<void> => {
+    try {
+      const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
+      const emitidosStore =
+        deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
+      const readClient = new ReadClient({
+        baseUrl: deps.uploadBaseUrl ?? "",
+        getAuthToken: deps.getAuthToken ?? (async () => null),
+        fetchFn: deps.fetchFn,
+      });
+
+      // Régimen fiscal del emisor — leído UNA vez por tick (cache) desde el
+      // perfil. Shape real (mvp `functions/src/mcp/read.ts#profileHandler`):
+      //   { uid, taxpayers: [{ rfc, regimenFiscal, regimenesFiscales, ... }] }
+      let profile: unknown | null = null;
+      const getRegimenFiscal = async (emisorRfc: string): Promise<string | null> => {
+        if (profile === null) {
+          try {
+            profile = await readClient.readRaw("/api/v1/mcp/profile");
+          } catch {
+            return null; // sin perfil → no se puede resolver el régimen
+          }
+        }
+        const taxpayers = (profile as {
+          taxpayers?: Array<{
+            rfc?: string | null;
+            regimenFiscal?: string | null;
+            regimenesFiscales?: string[] | null;
+          }>;
+        }).taxpayers ?? [];
+        const tp = taxpayers.find(
+          (t) => (t.rfc ?? "").toUpperCase() === emisorRfc.toUpperCase(),
+        );
+        if (!tp) return null;
+        // régimen: primario `regimenFiscal`, con fallback al primer elemento
+        // de `regimenesFiscales`.
+        return tp.regimenFiscal ?? tp.regimenesFiscales?.[0] ?? null;
+      };
+
+      // `facturar` llama `loadFiel(rfc)` ANTES que `stamp(xml)`, y el loop de
+      // `runAutoEmit` es secuencial (await por record), así que capturar el RFC
+      // del emisor acá deja que `stamp` firme el taxpayer correcto por record.
+      let currentEmisorRfc = "";
+      const facturarDeps = {
+        loadFiel: (rfc: string, tipo?: Parameters<FielProvider["load"]>[1]) => {
+          currentEmisorRfc = rfc;
+          return fielProvider.load(rfc, tipo);
+        },
+        stamp: (xmlSellado: string) =>
+          makeStampViaBackend({
+            baseUrl: deps.uploadBaseUrl ?? "",
+            taxpayerRfc: currentEmisorRfc,
+            getAuthToken: deps.getAuthToken ?? (async () => null),
+            fetchFn: deps.fetchFn,
+          })(xmlSellado),
+        emitidosStore,
+      };
+
+      await runAutoEmit({
+        recurringStore: deps.recurringStore ?? new FileRecurringStore(),
+        facturar,
+        facturarDeps,
+        getRegimenFiscal,
+        idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
+        notify: deps.emit,
+      });
+    } catch (err) {
+      deps.emit?.("auto_emit_error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const apply = (next: AutoDownloadSettings): AutoDownloadSettings => {
     loop?.stop();
     loop = null;
@@ -867,7 +944,7 @@ export function createAutoDownloadController(
       const trigger = createAutoDownloadTrigger(
         deps,
         (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-        { ...opts, enabledRfcs: new Set(settings.enabledRfcs) },
+        { ...opts, enabledRfcs: new Set(settings.enabledRfcs), afterTick: autoEmitStep },
       );
       loop = startAutoDownload(
         { enabled: true, frequencyHours: settings.frequencyHours },

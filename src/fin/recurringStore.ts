@@ -77,6 +77,8 @@ export interface RecurringStore {
   markEmitted(receptorRfc: string): Promise<void>;
   /** Setea `lastEmittedDate` de un record confirmado (idempotencia del auto-emit). */
   markAutoEmitted(receptorRfc: string, date: string): Promise<void>;
+  /** Prende/apaga `autoEmit` de un record confirmado (FEP #251 T3). */
+  setAutoEmit(receptorRfc: string, autoEmit: boolean): Promise<RecurringState>;
 }
 
 const EMPTY: RecurringState = { confirmed: [], ignored: [], emitted: [] };
@@ -143,5 +145,14 @@ export class FileRecurringStore implements RecurringStore {
       c.receptorRfc === receptorRfc ? { ...c, lastEmittedDate: date } : c,
     );
     await this.write(state);
+  }
+
+  async setAutoEmit(receptorRfc: string, autoEmit: boolean): Promise<RecurringState> {
+    const state = await this.load();
+    state.confirmed = state.confirmed.map((c) =>
+      c.receptorRfc === receptorRfc ? { ...c, autoEmit: autoEmit === true } : c,
+    );
+    await this.write(state);
+    return state;
   }
 }

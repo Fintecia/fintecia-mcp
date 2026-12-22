@@ -96,3 +96,43 @@ test("lastEmittedDate se persiste (idempotencia del auto-emit)", async () => {
   const c = (await store.load()).confirmed[0];
   expect(c.lastEmittedDate).toBe("2026-12-01");
 });
+
+test("setAutoEmit cambia el flag de un record confirmado (FEP #251 T3)", async () => {
+  const store = new FileRecurringStore(path.join(dir, "recurring.json"));
+  await store.confirm({
+    receptorRfc: "XAXX010101000",
+    intervalDays: 30,
+    averageAmount: 1000,
+    lastDate: "2026-12-01",
+    confirmedAt: "2026-12-22T00:00:00Z",
+  });
+  expect((await store.load()).confirmed[0].autoEmit).toBe(false);
+
+  await store.setAutoEmit("XAXX010101000", true);
+  expect((await store.load()).confirmed[0].autoEmit).toBe(true);
+
+  await store.setAutoEmit("XAXX010101000", false);
+  expect((await store.load()).confirmed[0].autoEmit).toBe(false);
+});
+
+test("setAutoEmit no toca records de otro RFC", async () => {
+  const store = new FileRecurringStore(path.join(dir, "recurring.json"));
+  await store.confirm({
+    receptorRfc: "AAA010101AAA",
+    intervalDays: 30,
+    averageAmount: 1000,
+    lastDate: "2026-12-01",
+    confirmedAt: "2026-12-22T00:00:00Z",
+  });
+  await store.confirm({
+    receptorRfc: "BBB010101BBB",
+    intervalDays: 30,
+    averageAmount: 1000,
+    lastDate: "2026-12-01",
+    confirmedAt: "2026-12-22T00:00:00Z",
+  });
+  await store.setAutoEmit("AAA010101AAA", true);
+  const state = await store.load();
+  expect(state.confirmed.find((c) => c.receptorRfc === "AAA010101AAA")?.autoEmit).toBe(true);
+  expect(state.confirmed.find((c) => c.receptorRfc === "BBB010101BBB")?.autoEmit).toBe(false);
+});

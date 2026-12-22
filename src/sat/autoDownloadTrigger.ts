@@ -39,6 +39,9 @@ export interface AutoDownloadTriggerOptions {
   daysBack?: number;
   /** Solo descarga estos RFC (filtro por config). Sin set, descarga todos. */
   enabledRfcs?: ReadonlySet<string>;
+  /** Hook al final del tick (después del for de e-firmas). Se usa para el
+   *  auto-emit (FEP #251): corre tras la descarga, sin bloquearla si falla. */
+  afterTick?: () => Promise<void>;
 }
 
 export function createAutoDownloadTrigger(
@@ -48,6 +51,7 @@ export function createAutoDownloadTrigger(
 ): () => Promise<void> {
   const daysBack = opts.daysBack;
   const enabledRfcs = opts.enabledRfcs;
+  const afterTick = opts.afterTick;
   return async () => {
     const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
     if (!idToken) return;
@@ -81,5 +85,10 @@ export function createAutoDownloadTrigger(
         });
       });
     }
+
+    // Hook post-tick (auto-emit, FEP #251). Se espera para que el auto-emit se
+    // complete en el mismo tick; un error acá NO detiene las descargas (el
+    // caller lo envuelve en try/catch vía onError / su propio catch).
+    await (afterTick?.() ?? Promise.resolve());
   };
 }

@@ -31,6 +31,7 @@ import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
+import { driftExceeds } from "../fin/autoEmit.js";
 import { resolveVersion } from "../version.js";
 import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
@@ -135,6 +136,8 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   .efirma-status { font-size: 13px; margin: 4px 0 10px; }
   .efirma-status.ok { color: var(--success); }
   .efirma-status.warn { color: #B45309; }
+  .autoemit-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 6px 0; cursor: pointer; color: var(--text); }
+  .autoemit-toggle input { width: auto; margin: 0; }
 </style>
 </head><body>
 <div class="card">
@@ -335,38 +338,112 @@ async function refreshRecurring() {
     body: JSON.stringify({ taxpayerRfc: rfc }),
   });
   const body = await res.json();
-  renderRecurring(body.invoices || [], rfc);
+  const local = await (await fetch("/api/recurring-local")).json();
+  renderRecurring(body.invoices || [], rfc, local.confirmed || []);
   showScreen("screenRecurring");
 }
 
-function renderRecurring(invoices, rfc) {
+function renderRecurring(invoices, rfc, confirmed) {
   const el = $("recurringList");
   el.innerHTML = "";
-  if (invoices.length === 0) {
+  const byRfc = new Map((confirmed || []).map((c) => [c.receptorRfc, c]));
+  const items = [...invoices];
+  for (const c of (confirmed || [])) {
+    if (!items.some((i) => i.counterpartyRfc === c.receptorRfc)) items.push(c);
+  }
+  if (items.length === 0) {
     status($("recurringOut"), "No se detectaron facturas recurrentes todavía.", "info");
     return;
   }
-  for (const inv of invoices) {
+  for (const inv of items) {
+    const rec = byRfc.get(inv.counterpartyRfc) || byRfc.get(inv.receptorRfc);
     const item = document.createElement("div");
     item.className = "efirma-item";
     const name = document.createElement("div");
     name.className = "efirma-rfc";
-    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc;
-    name.textContent = receptor + " · $" + inv.averageAmount + " · cada ~" + inv.intervalDays + " días";
+    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc || inv.receptorRfc;
+    const amount = rec ? rec.averageAmount : inv.averageAmount;
+    const interval = rec ? rec.intervalDays : inv.intervalDays;
+    name.textContent = receptor + " · $" + amount + " · cada ~" + interval + " días";
     item.appendChild(name);
-    const confirm = document.createElement("button");
-    confirm.className = "btn btn-primary";
-    confirm.textContent = "Confirmar";
-    confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
-    item.appendChild(confirm);
-    const ignore = document.createElement("button");
-    ignore.className = "btn";
-    ignore.textContent = "Ignorar";
-    ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
-    item.appendChild(ignore);
+
+    if (rec) {
+      // Confirmada: historial + toggle autoEmit + resolución de drift.
+      if (rec.lastEmittedDate) {
+        const last = document.createElement("div");
+        last.className = "efirma-status ok";
+        last.textContent = "última emisión: " + rec.lastEmittedDate;
+        item.appendChild(last);
+      }
+      const label = document.createElement("label");
+      label.className = "autoemit-toggle";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = rec.autoEmit === true;
+      cb.addEventListener("change", () => toggleAutoEmit(rec.receptorRfc, cb.checked));
+      const span = document.createElement("span");
+      span.textContent = "Auto-emitir al vencer";
+      label.appendChild(cb);
+      label.appendChild(span);
+      item.appendChild(label);
+
+      if (rec.drift && !rec.lastEmittedDate) {
+        const warn = document.createElement("div");
+        warn.className = "efirma-status warn";
+        warn.textContent = "⚠ Monto fuera de rango — revisá o descartá.";
+        item.appendChild(warn);
+        const edit = document.createElement("button");
+        edit.className = "btn";
+        edit.textContent = "Editar monto";
+        edit.addEventListener("click", () => editAmount(rec));
+        item.appendChild(edit);
+        const discard = document.createElement("button");
+        discard.className = "btn";
+        discard.textContent = "Descartar";
+        discard.addEventListener("click", () => recurringAction("ignore", rec, rfc));
+        item.appendChild(discard);
+      }
+    } else {
+      const confirm = document.createElement("button");
+      confirm.className = "btn btn-primary";
+      confirm.textContent = "Confirmar";
+      confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
+      item.appendChild(confirm);
+      const ignore = document.createElement("button");
+      ignore.className = "btn";
+      ignore.textContent = "Ignorar";
+      ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
+      item.appendChild(ignore);
+    }
     el.appendChild(item);
   }
   status($("recurringOut"), "", "info");
+}
+
+function toggleAutoEmit(receptorRfc, autoEmit) {
+  fetch("/api/recurring-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "toggle-autoEmit", receptorRfc, autoEmit }),
+  }).then((r) => r.json()).then((b) => {
+    status($("recurringOut"), b.ok ? "Auto-emisión actualizada." : "No se pudo actualizar: " + (b.error || "error"), b.ok ? "ok" : "err");
+  });
+}
+
+function editAmount(rec) {
+  const receptor = (rec.prefill && rec.prefill.receptorNombre) || rec.receptorRfc;
+  const value = prompt("Nuevo monto promedio para " + receptor + ":", String(rec.averageAmount));
+  if (value === null) return;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) { status($("recurringOut"), "Monto inválido.", "err"); return; }
+  fetch("/api/recurring-action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "edit", receptorRfc: rec.receptorRfc, averageAmount: amount }),
+  }).then((r) => r.json()).then((b) => {
+    if (b.ok) { status($("recurringOut"), "Monto actualizado.", "ok"); refreshRecurring(); }
+    else status($("recurringOut"), "No se pudo actualizar: " + (b.error || "error"), "err");
+  });
 }
 
 async function recurringAction(action, inv, rfc) {
@@ -375,7 +452,7 @@ async function recurringAction(action, inv, rfc) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       action,
-      receptorRfc: inv.counterpartyRfc,
+      receptorRfc: inv.counterpartyRfc || inv.receptorRfc,
       emisorRfc: rfc,
       intervalDays: inv.intervalDays,
       averageAmount: inv.averageAmount,
@@ -385,6 +462,7 @@ async function recurringAction(action, inv, rfc) {
   });
   const body = await res.json();
   status($("recurringOut"), action === "confirm" ? "Factura recurrente confirmada." : "Factura recurrente ignorada.", body.ok ? "ok" : "err");
+  if (body.ok) refreshRecurring();
 }
 </script></body></html>`;
 }
@@ -678,6 +756,29 @@ export async function startOnboardServer(
           return;
         }
 
+        // FEP #251 T3 — estado LOCAL de las facturas recurrentes confirmadas
+        // (toggle autoEmit + última emisión + drift), para que la UI las muestre
+        // junto a los borradores del backend. `drift` usa la misma guard pura
+        // que el auto-emit (autoEmit.driftExceeds), así la UI refleja el skip.
+        if (req.method === "GET" && req.url === "/api/recurring-local") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const state = await recurring.load();
+            send(200, {
+              confirmed: state.confirmed.map((rec) => ({
+                ...rec,
+                drift: driftExceeds(rec),
+              })),
+            });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
         // FEP #246 — lista las facturas recurrentes (proxy al backend) y
         // confirmar/ignorar (acción LOCAL sobre el store de recurrentes).
         if (req.method === "POST" && req.url === "/api/recurring-invoices") {
@@ -726,6 +827,26 @@ export async function startOnboardServer(
             } else if (body.action === "ignore") {
               const state = await recurring.ignore(receptorRfc);
               send(200, { ok: true, ignored: state.ignored });
+            } else if (body.action === "toggle-autoEmit") {
+              // FEP #251 T3: prende/apaga el auto-emit de una factura confirmada.
+              const state = await recurring.setAutoEmit(receptorRfc, body.autoEmit === true);
+              send(200, { ok: true, confirmed: state.confirmed });
+            } else if (body.action === "edit") {
+              // FEP #251 T3: resolución de drift — actualiza el monto promedio
+              // (conserva el prefill ya persistido) vía `confirm`.
+              const state = await recurring.load();
+              const existing = state.confirmed.find((c) => c.receptorRfc === receptorRfc);
+              if (!existing) {
+                send(404, { ok: false, error: "factura no confirmada" });
+                return;
+              }
+              const amount = Number(body.averageAmount);
+              const updated = {
+                ...existing,
+                averageAmount: Number.isFinite(amount) ? amount : existing.averageAmount,
+              };
+              const next = await recurring.confirm(updated);
+              send(200, { ok: true, confirmed: next.confirmed });
             } else {
               send(400, { ok: false, error: "invalid action" });
             }
