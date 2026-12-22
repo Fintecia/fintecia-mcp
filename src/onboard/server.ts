@@ -391,15 +391,16 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return body;
 }
 
-/** Lee el puerto fijo de la webapp desde `config.json` (fallback 0 = aleatorio). */
+/** Lee el puerto fijo de la webapp desde `config.json` (fallback = puerto fijo por defecto). */
+const DEFAULT_WEBAPP_PORT = 3210;
 function readWebappPort(): number {
   try {
     const raw = readFileSync(join(process.cwd(), "config.json"), "utf8");
     const cfg = JSON.parse(raw) as { webappPort?: unknown };
     const p = Number(cfg.webappPort);
-    return Number.isInteger(p) && p > 0 && p < 65536 ? p : 0;
+    return Number.isInteger(p) && p > 0 && p < 65536 ? p : DEFAULT_WEBAPP_PORT;
   } catch {
-    return 0;
+    return DEFAULT_WEBAPP_PORT;
   }
 }
 

@@ -179,9 +179,10 @@ describe("CfdiIndexStore", () => {
     expect(entries[0].uuid).toBe("fake-uuid-0000-0000-000000000000");
   });
 
-  test("rebuilds when a new zip appears", async () => {
+  test("serves the stale cache immediately and rebuilds in background when a new zip appears", async () => {
     await seed(dir);
-    const store = new CfdiIndexStore({ downloadsDir: dir, indexFile: indexFile() });
+    const file = indexFile();
+    const store = new CfdiIndexStore({ downloadsDir: dir, indexFile: file });
     await store.entries(); // 3
 
     const dir2 = path.join(dir, "BBB010101BBB_2026-01-01_2026-01-31", "recibidos");
@@ -191,6 +192,15 @@ describe("CfdiIndexStore", () => {
       await zipOf([{ name: "cfdi-4.xml", xml: await readFixture("cfdi-nomina-40") }]),
     );
 
+    // Sirve la caché stale al instante (no bloquea el request — fix #79).
+    expect(await store.entries()).toHaveLength(3);
+
+    // El rebuild en background actualiza la caché; el siguiente read ve 4.
+    for (let i = 0; i < 40; i++) {
+      const cached = JSON.parse(await fs.readFile(file, "utf8")) as { entries: unknown[] };
+      if (cached.entries.length === 4) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
     expect(await store.entries()).toHaveLength(4);
   });
 
