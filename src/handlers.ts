@@ -47,6 +47,7 @@ import {
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
+import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
 import { runAutoEmit } from "./fin/autoEmitRun.js";
 
 /**
@@ -113,6 +114,8 @@ export interface HandlerDeps {
   emitidosStore?: EmitidosStore;
   /** Store local de facturas recurrentes (FEP #246). Default: `FileRecurringStore`. */
   recurringStore?: RecurringStore;
+  /** Store de foliado consecutivo (Serie+Folio, control interno). Default: `FileFolioStore`. */
+  folioStore?: FolioStore;
   /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
   idempotencyStore?: IdempotencyStore;
   /** Controlador de la auto-descarga (seteado por createRuntime tras crearlo). */
@@ -226,6 +229,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   });
 
   const recurringStore = deps.recurringStore ?? new FileRecurringStore();
+  const folioStore = deps.folioStore ?? new FileFolioStore();
 
   const handlers = new Map<string, ToolHandler>();
 
@@ -492,6 +496,10 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
+    // Foliado consecutivo (control interno): auto-asignado, nunca del caller.
+    const folio = await folioStore.nextFolio(factura.emisorRfc);
+    factura.serie = folio.serie;
+    factura.folio = folio.folio;
     const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
     const idempotencyStore = deps.idempotencyStore ?? new FileIdempotencyStore();
     const idempotencyKey =
@@ -867,6 +875,7 @@ export function createAutoDownloadController(
       const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
       const emitidosStore =
         deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
+      const folioStore = deps.folioStore ?? new FileFolioStore();
       const readClient = new ReadClient({
         baseUrl: deps.uploadBaseUrl ?? "",
         getAuthToken: deps.getAuthToken ?? (async () => null),
@@ -926,6 +935,7 @@ export function createAutoDownloadController(
         facturarDeps,
         getRegimenFiscal,
         idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
+        nextFolio: (emisorRfc) => folioStore.nextFolio(emisorRfc),
         notify: deps.emit,
       });
     } catch (err) {

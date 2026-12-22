@@ -88,3 +88,7 @@ if (fallback.events.length !== 1 || fallback.events[0].source?.agent !== "unknow
 }
 
 console.log("OK: source.agent populated from clientInfo + falls back to unknown");
+
+// El cliente de telemetría del server deja un timer vivo (flush interval) que
+// mantiene el event loop abierto; en un smoke script hay que salir explícito.
+process.exit(0);
