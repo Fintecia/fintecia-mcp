@@ -50,6 +50,8 @@ export interface ConceptoInput {
   /** "01" | "02" | "03" (catálogo c_ObjetoImp). */
   objetoImp: string;
   traslados?: TrasladoInput[];
+  /** Impuestos retenidos (ISR/IVA retención) — mismo shape que `Traslado`. */
+  retenciones?: TrasladoInput[];
 }
 
 export interface FacturaInput {

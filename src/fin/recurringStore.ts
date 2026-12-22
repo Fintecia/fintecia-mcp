@@ -13,10 +13,13 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-/** Tax line del pre-fill (wire shape de mvp detectRecurring). */
+/** Tax line del pre-fill (wire shape de mvp detectRecurring, enriquecido FEP #251). */
 export interface RecurringTaxLine {
   impuesto: string;
   importe: number;
+  base: number;
+  tipoFactor: string;
+  tasaOCuota: number | null;
 }
 
 /** Concepto proyectado del pre-fill (sin base/tasa). */
