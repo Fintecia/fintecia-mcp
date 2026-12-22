@@ -31,6 +31,8 @@ import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore } from "../fin/recurringStore.js";
+import { resolveVersion } from "../version.js";
+import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
@@ -719,6 +721,19 @@ export async function startOnboardServer(
             } else {
               send(400, { ok: false, error: "invalid action" });
             }
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Versión instalada vs última de GitHub → la webapp muestra un aviso de
+        // actualización del binario (usuario directo, sin agente, no ve stderr).
+        if (req.method === "POST" && req.url === "/api/version") {
+          try {
+            const installed = resolveVersion();
+            const latest = await getLatestVersionFromGithub();
+            send(200, { installed, latest });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }
