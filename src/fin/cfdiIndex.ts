@@ -222,12 +222,24 @@ interface PersistedIndex {
  * en los zips o un índice faltante/corrupto dispara un rebuild transparente.
  */
 export class CfdiIndexStore {
+  private rebuildInFlight = false;
   constructor(private readonly opts: CfdiIndexStoreOptions) {}
 
   async entries(): Promise<CfdiIndexEntry[]> {
-    const fingerprint = await computeFingerprint(this.opts.downloadsDir);
     const cached = await this.readCache();
-    if (cached && cached.fingerprint === fingerprint) {
+    if (cached) {
+      // Sirve la caché al instante. Si el fingerprint de los zips cambió,
+      // re-construye en BACKGROUND (el request nunca bloquea re-parseando
+      // todos los zips — issue #79: la pantalla Facturas se congelaba).
+      const fingerprint = await computeFingerprint(this.opts.downloadsDir);
+      if (cached.fingerprint !== fingerprint && !this.rebuildInFlight) {
+        this.rebuildInFlight = true;
+        void this.rebuild()
+          .catch(() => undefined)
+          .finally(() => {
+            this.rebuildInFlight = false;
+          });
+      }
       return cached.entries;
     }
     return this.rebuild();

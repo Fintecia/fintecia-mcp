@@ -46,6 +46,10 @@ export async function refreshIdToken(
   apiKey: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<{ idToken: string; refreshToken?: string } | null> {
+  // Timeout: sin él, un hang del refresh (red/firewall) dejaría la conexión del
+  // proxy sin respuesta → "Failed to fetch" en el navegador (issue #78).
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
     const res = await fetchFn(
       `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
@@ -56,6 +60,7 @@ export async function refreshIdToken(
           grant_type: "refresh_token",
           refresh_token: refreshToken,
         }),
+        signal: controller.signal,
       },
     );
     if (!res.ok) return null;
@@ -67,6 +72,8 @@ export async function refreshIdToken(
     return { idToken: data.id_token, refreshToken: data.refresh_token };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

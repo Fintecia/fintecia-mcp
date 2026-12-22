@@ -74,6 +74,7 @@ export default function ClientsScreen() {
 
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export default function ClientsScreen() {
     };
   }, []);
 
-  const create = async () => {
+  const save = async () => {
     const rfcNorm = form.rfc.trim().toUpperCase();
     if (!form.rfc || !form.razonSocial || !form.codigoPostal || !form.regimenFiscalReceptor || !form.usoCfdi) {
       setError('Completa rfc, razón social, C.P., régimen y uso CFDI.');
@@ -115,26 +116,77 @@ export default function ClientsScreen() {
       const res = await fetchApi('/api/clients', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          taxpayerRfc: rfc,
-          action: 'create',
-          rfc: rfcNorm,
-          razonSocial: form.razonSocial,
-          codigoPostal: form.codigoPostal,
-          regimenFiscalReceptor: form.regimenFiscalReceptor,
-          usoCfdi: form.usoCfdi,
-          emails: form.emails ? form.emails.split(',').map((e) => e.trim()).filter(Boolean) : [],
-        }),
+        body: JSON.stringify(
+          editingId
+            ? {
+                taxpayerRfc: rfc,
+                action: 'update',
+                clientId: editingId,
+                razonSocial: form.razonSocial,
+                codigoPostal: form.codigoPostal,
+                regimenFiscalReceptor: form.regimenFiscalReceptor,
+                usoCfdi: form.usoCfdi,
+                emails: form.emails ? form.emails.split(',').map((e) => e.trim()).filter(Boolean) : [],
+              }
+            : {
+                taxpayerRfc: rfc,
+                action: 'create',
+                rfc: rfcNorm,
+                razonSocial: form.razonSocial,
+                codigoPostal: form.codigoPostal,
+                regimenFiscalReceptor: form.regimenFiscalReceptor,
+                usoCfdi: form.usoCfdi,
+                emails: form.emails ? form.emails.split(',').map((e) => e.trim()).filter(Boolean) : [],
+              },
+        ),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'no se pudo crear');
+      if (!res.ok) throw new Error(data.error ?? 'no se pudo guardar');
       setForm(EMPTY_FORM);
+      setEditingId(null);
       setShowForm(false);
       list.reload();
     } catch (e) {
-      setError(`No se pudo crear: ${String(e)}`);
+      setError(`No se pudo guardar: ${String(e)}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const editar = (c: Client) => {
+    setForm({
+      rfc: c.rfc,
+      razonSocial: c.razonSocial,
+      codigoPostal: c.codigoPostal,
+      regimenFiscalReceptor: c.regimenFiscalReceptor,
+      usoCfdi: c.usoCfdi,
+      emails: c.emails?.join(', ') ?? '',
+    });
+    setEditingId(c.id);
+    setShowForm(true);
+  };
+
+  const eliminar = async (c: Client) => {
+    setError(null);
+    try {
+      const res = await fetchApi('/api/clients', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ taxpayerRfc: rfc, action: 'delete', clientId: c.id }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error ?? 'no se pudo eliminar');
+      }
+      list.reload();
+    } catch (e) {
+      setError(`No se pudo eliminar: ${String(e)}`);
+    }
+  };
+
+  const copiarRfc = (c: Client) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(c.rfc).catch(() => undefined);
     }
   };
 
@@ -181,7 +233,7 @@ export default function ClientsScreen() {
 
         {showForm ? (
           <View className="relative z-10 mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
-            <Text className="text-sm font-bold text-foreground">Nuevo cliente</Text>
+            <Text className="text-sm font-bold text-foreground">{editingId ? 'Editar cliente' : 'Nuevo cliente'}</Text>
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
@@ -204,7 +256,7 @@ export default function ClientsScreen() {
               />
             </View>
             {field('emails', 'Emails (separados por coma)')}
-            <Button onPress={create} loading={saving} textClassName="font-semibold">
+            <Button onPress={save} loading={saving} textClassName="font-semibold">
               Guardar
             </Button>
           </View>
@@ -268,6 +320,17 @@ export default function ClientsScreen() {
                 {c.emails?.length ? (
                   <Text variant="muted" className="mt-1 text-xs">{c.emails.join(', ')}</Text>
                 ) : null}
+                <View className="mt-3 flex-row flex-wrap gap-2">
+                  <Button size="sm" variant="outline" textClassName="text-xs font-semibold" onPress={() => editar(c)}>
+                    Editar
+                  </Button>
+                  <Button size="sm" variant="outline" textClassName="text-xs font-semibold" onPress={() => copiarRfc(c)}>
+                    Copiar RFC
+                  </Button>
+                  <Button size="sm" variant="ghost" textClassName="text-xs font-semibold text-destructive" onPress={() => eliminar(c)}>
+                    Eliminar
+                  </Button>
+                </View>
               </View>
             ))}
             <ShowMoreButton hasMore={list.hasMore} onLoadMore={list.loadMore} />

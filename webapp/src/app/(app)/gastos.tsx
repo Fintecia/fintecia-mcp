@@ -103,11 +103,11 @@ export default function GastosScreen() {
 
   const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((f) => ({ ...f, ...patch }));
 
-  const create = async () => {
+  const guardarGasto = async (): Promise<boolean> => {
     const monto = Number(form.monto);
     if (!form.concepto.trim() || !form.monto.trim() || !Number.isFinite(monto) || monto <= 0) {
       setError('Completa el concepto y un monto mayor a cero.');
-      return;
+      return false;
     }
     setSaving(true);
     setError(null);
@@ -125,12 +125,19 @@ export default function GastosScreen() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'no se pudo crear');
-      setForm(EMPTY_FORM);
-      list.reload();
+      return true;
     } catch (e) {
       setError(`No se pudo crear: ${String(e)}`);
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const create = async () => {
+    if (await guardarGasto()) {
+      setForm(EMPTY_FORM);
+      list.reload();
     }
   };
 
@@ -145,13 +152,21 @@ export default function GastosScreen() {
       setError('Tu perfil fiscal aún no está listo. Esperá un momento y volvé a intentar.');
       return;
     }
+    // Captura los datos ANTES de guardar/resetear (issue #83: guarda y recién
+    // después comparte, para que el gasto quede persistido).
+    const usoCfdi = form.usoCfdi;
+    const formaPago = form.formaPago;
+    if (!(await guardarGasto())) return;
+    setForm(EMPTY_FORM);
+    list.reload();
+
     const message = buildPedirFacturaMessage({
       rfc,
       razonSocial,
       codigoPostal,
       regimen: catalogoLabel(catalogos?.regimenFiscal, profile?.regimenFiscal ?? ''),
-      usoCfdi: catalogoLabel(catalogos?.usoCfdi, form.usoCfdi),
-      formaPago: form.formaPago ? catalogoLabel(catalogos?.formaPago, form.formaPago) : undefined,
+      usoCfdi: catalogoLabel(catalogos?.usoCfdi, usoCfdi),
+      formaPago: formaPago ? catalogoLabel(catalogos?.formaPago, formaPago) : undefined,
     });
     const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as
       | {

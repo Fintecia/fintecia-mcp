@@ -34,7 +34,8 @@ export type RunDownload = (
 ) => Promise<void>;
 
 export interface AutoDownloadTriggerOptions {
-  /** Ventana hacia atrás en días (default 7). */
+  /** Ventana hacia atrás en días. Si se omite, descarga el ejercicio anterior
+   *  inmediato (1-ene del año previo) hasta T-1 (issue #86). */
   daysBack?: number;
   /** Solo descarga estos RFC (filtro por config). Sin set, descarga todos. */
   enabledRfcs?: ReadonlySet<string>;
@@ -45,7 +46,7 @@ export function createAutoDownloadTrigger(
   runDownload: RunDownload,
   opts: AutoDownloadTriggerOptions = {},
 ): () => Promise<void> {
-  const daysBack = opts.daysBack ?? 7;
+  const daysBack = opts.daysBack;
   const enabledRfcs = opts.enabledRfcs;
   return async () => {
     const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
@@ -55,10 +56,13 @@ export function createAutoDownloadTrigger(
     const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
     const jobStore = deps.jobStore ?? new InMemoryJobStore();
 
-    const hasta = toIsoDate(new Date());
-    const desde = toIsoDate(
-      new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000),
-    );
+    // T-1 (ayer): la DescargaMasiva no incluye el día en curso completo.
+    const now = new Date();
+    const hasta = toIsoDate(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+    const desde =
+      daysBack !== undefined
+        ? toIsoDate(new Date(now.getTime() - daysBack * 24 * 60 * 60 * 1000))
+        : `${now.getFullYear() - 1}-01-01`;
 
     for (const { rfc, hasPassword } of efirmas) {
       if (!hasPassword) continue;
