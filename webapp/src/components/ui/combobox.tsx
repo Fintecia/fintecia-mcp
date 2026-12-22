@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { View, TextInput, Pressable, Text, ScrollView } from "react-native";
 import { cn } from "@/lib/utils";
 import { useThemeColors } from "./theme-provider";
@@ -97,6 +97,22 @@ export function Combobox({
   const [search, setSearch] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const colors = useThemeColors();
+  const containerRef = useRef<any>(null);
+
+  // Cierra el dropdown al hacer clic/tap fuera (issue #81). Sobre `mousedown`
+  // (no `click`) para que el clic externo cierre ANTES de accionar el elemento
+  // que recibió el clic.
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      const el = containerRef.current as unknown as HTMLElement | null;
+      if (el && !el.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, [open]);
 
   const allOptions = useMemo(
     () => (groups ? groups.flatMap((g) => g.options) : options),
@@ -169,6 +185,7 @@ export function Combobox({
 
   return (
     <View
+      ref={containerRef}
       className={cn(mode === "popup" && "relative z-50", className)}
       {...props}
     >
