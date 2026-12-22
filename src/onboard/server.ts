@@ -686,6 +686,8 @@ export async function startOnboardServer(
   onPremiumUnlocked?: (rfc: string) => void | Promise<void>,
   autoDownload?: AutoDownloadController,
   recurringStore?: RecurringStore,
+  /** Puerto de escucha; default `readWebappPort()`. `0` = efímero (tests). */
+  port?: number,
 ): Promise<{ server: Server; url: string }> {
   // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
   // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
@@ -1693,7 +1695,7 @@ export async function startOnboardServer(
       },
     );
 
-    server.listen(readWebappPort(), "127.0.0.1", () => {
+    server.listen(port ?? readWebappPort(), "127.0.0.1", () => {
       const addr = server.address();
       if (addr && typeof addr === "object") {
         resolve({ server, url: `http://127.0.0.1:${addr.port}` });

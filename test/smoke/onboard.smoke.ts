@@ -28,6 +28,11 @@ const { server, url } = await startOnboardServer(
   () => {
     fielLoadedCount++;
   },
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  0, // puerto efímero: no choca con el MCP corriendo en 3210
 );
 
 const auth = async () => {
