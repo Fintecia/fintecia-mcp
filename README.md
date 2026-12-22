@@ -57,6 +57,18 @@ No hace falta instalar Node ni npm. Mové el binario a una carpeta que esté en 
 `PATH` (o agregá su ubicación al `PATH`) y registralo en tu cliente MCP como
 `fintecia-mcp`.
 
+**Acceso directo en el escritorio (Windows):**
+
+La webapp local arranca sola al correr el ejecutable (se sirve en
+`http://127.0.0.1:3210`) y abre el navegador en **app-mode** (ventana sin chrome).
+Para un acceso directo que **no deje una ventana de cmd abierta**:
+
+1. Descargá `fintecia-mcp-windows-x64.exe` y poné junto a él el script
+   [`scripts/fintecia-mcp.vbs`](scripts/fintecia-mcp.vbs).
+2. Creá un acceso directo al `.vbs` en el escritorio (clic derecho → Crear acceso directo).
+
+El `.vbs` lanza el binario **oculto** (sin cmd) y el navegador se abre en app-mode.
+
 **Opción B — vía npm (usuarios técnicos):**
 
 ```bash

@@ -65,11 +65,27 @@ export function shouldOpenBrowser(
  * Abre el browser default del SO con la URL de la webapp. Fire-and-forget: un
  * fallo no debe tumbar el MCP ni mantenerlo vivo. `child.unref()` lo desvincula
  * del event loop del proceso.
+ *
+ * Windows → app-mode (issue #87): abre como ventana de app (sin chrome del
+ * navegador) vía Edge (preinstalado en Windows 10/11); si el spawn falla, cae
+ * al browser default.
  */
 export function openBrowser(url: string): void {
   const platform = process.platform;
-  const cmd = platform === "win32" ? "cmd" : platform === "darwin" ? "open" : "xdg-open";
-  const args = platform === "win32" ? ["/c", "start", "", url] : [url];
+  if (platform === "win32") {
+    const child = execFile("cmd", ["/c", "start", "", "msedge", `--app=${url}`], (err) => {
+      if (err) {
+        const fb = execFile("cmd", ["/c", "start", "", url], (e) => {
+          if (e) console.error(`Fintecia: no se pudo abrir el browser: ${(e as Error).message}`);
+        });
+        fb.unref();
+      }
+    });
+    child.unref();
+    return;
+  }
+  const cmd = platform === "darwin" ? "open" : "xdg-open";
+  const args = platform === "darwin" ? [url] : [url];
   const child = execFile(cmd, args, (err) => {
     if (err) console.error(`Fintecia: no se pudo abrir el browser: ${(err as Error).message}`);
   });
