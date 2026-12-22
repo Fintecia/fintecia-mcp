@@ -11,10 +11,14 @@
  * - El todo se envuelve: `||` + `campos.join("|")` + `||`.
  * - `Sello` y `Certificado` NO forman parte de la cadena original.
  *
- * Cobertura V1: comprobante de ingreso SIN complemento ni CfdiRelacionados ni
- * InformacionGlobal. Los complementos fiscales (Pagos, Nómina, CartaPorte…)
- * NO se cubren — si aparecieran, su cadena quedaría fuera y el sello sería
- * incorrecto. Fuera de scope V1.
+ * Cobertura:
+ * - Comprobante de ingreso (I) y de pago (P) con su base (atributos + Emisor +
+ *   Receptor + Conceptos + Impuestos).
+ * - Complemento `pago20:Pagos` del REC: el `cadenaoriginal_4_0.xslt` oficial
+ *   SÍ incluye el complemento vía `<xsl:apply-templates select="./cfdi:Complemento"/>`
+ *   + el include de `Pagos20.xslt`. Acá se re-implementa ese tramo.
+ * Los demás complementos (Nómina, CartaPorte, …) e InformacionGlobal NO se
+ * cubren — si aparecieran, su cadena quedaría fuera y el sello sería incorrecto.
  */
 
 import { XMLParser } from "fast-xml-parser";
@@ -179,6 +183,117 @@ export function buildCadenaOriginal(xml: string): string {
     opt(fields, t["@_Importe"]);
   }
   opt(fields, impuestos?.["@_TotalImpuestosTrasladados"]);
+
+  // Complemento — pago20:Pagos (REC "P"). El complemento SÍ entra en la cadena
+  // original (cadenaoriginal_4_0.xslt incluye Pagos20.xslt). Solo se procesa el
+  // complemento de pagos; el resto (nómina, CartaPorte, tfd…) queda fuera.
+  const complemento = c["cfdi:Complemento"] || c["Complemento"];
+  const pagosNode = toArray(
+    complemento?.["pago20:Pagos"] || complemento?.["Pagos"],
+  );
+  for (const pagos of pagosNode) {
+    req(fields, pagos["@_Version"]);
+
+    // pago20:Totales (opcional).
+    const totalesList = toArray(pagos["pago20:Totales"] || pagos["Totales"]);
+    for (const t of totalesList) {
+      opt(fields, t["@_TotalRetencionesIVA"]);
+      opt(fields, t["@_TotalRetencionesISR"]);
+      opt(fields, t["@_TotalRetencionesIEPS"]);
+      opt(fields, t["@_TotalTrasladosBaseIVA16"]);
+      opt(fields, t["@_TotalTrasladosImpuestoIVA16"]);
+      opt(fields, t["@_TotalTrasladosBaseIVA8"]);
+      opt(fields, t["@_TotalTrasladosImpuestoIVA8"]);
+      opt(fields, t["@_TotalTrasladosBaseIVA0"]);
+      opt(fields, t["@_TotalTrasladosImpuestoIVA0"]);
+      opt(fields, t["@_TotalTrasladosBaseIVAExento"]);
+      req(fields, t["@_MontoTotalPagos"]);
+    }
+
+    // pago20:Pago.
+    const pagosList = toArray(pagos["pago20:Pago"] || pagos["Pago"]);
+    for (const pago of pagosList) {
+      req(fields, pago["@_FechaPago"]);
+      req(fields, pago["@_FormaDePagoP"]);
+      req(fields, pago["@_MonedaP"]);
+      opt(fields, pago["@_TipoCambioP"]);
+      req(fields, pago["@_Monto"]);
+      opt(fields, pago["@_NumOperacion"]);
+      opt(fields, pago["@_RfcEmisorCtaOrd"]);
+      opt(fields, pago["@_NomBancoOrdExt"]);
+      opt(fields, pago["@_CtaOrdenante"]);
+      opt(fields, pago["@_RfcEmisorCtaBen"]);
+      opt(fields, pago["@_CtaBeneficiario"]);
+      opt(fields, pago["@_TipoCadPago"]);
+      opt(fields, pago["@_CertPago"]);
+      opt(fields, pago["@_CadPago"]);
+      opt(fields, pago["@_SelloPago"]);
+
+      // pago20:DoctoRelacionado.
+      const doctos = toArray(
+        pago["pago20:DoctoRelacionado"] || pago["DoctoRelacionado"],
+      );
+      for (const d of doctos) {
+        req(fields, d["@_IdDocumento"]);
+        opt(fields, d["@_Serie"]);
+        opt(fields, d["@_Folio"]);
+        req(fields, d["@_MonedaDR"]);
+        opt(fields, d["@_EquivalenciaDR"]);
+        req(fields, d["@_NumParcialidad"]);
+        req(fields, d["@_ImpSaldoAnt"]);
+        req(fields, d["@_ImpPagado"]);
+        req(fields, d["@_ImpSaldoInsoluto"]);
+        req(fields, d["@_ObjetoImpDR"]);
+
+        // pago20:ImpuestosDR (RetencionesDR / TrasladosDR).
+        const impDR = d["pago20:ImpuestosDR"] || d["ImpuestosDR"];
+        const retDR = toArray(
+          impDR?.["pago20:RetencionesDR"]?.["pago20:RetencionDR"] ||
+            impDR?.["RetencionesDR"]?.["RetencionDR"],
+        );
+        for (const r of retDR) {
+          req(fields, r["@_BaseDR"]);
+          req(fields, r["@_ImpuestoDR"]);
+          req(fields, r["@_TipoFactorDR"]);
+          req(fields, r["@_TasaOCuotaDR"]);
+          req(fields, r["@_ImporteDR"]);
+        }
+        const trasDR = toArray(
+          impDR?.["pago20:TrasladosDR"]?.["pago20:TrasladoDR"] ||
+            impDR?.["TrasladosDR"]?.["TrasladoDR"],
+        );
+        for (const t of trasDR) {
+          req(fields, t["@_BaseDR"]);
+          req(fields, t["@_ImpuestoDR"]);
+          req(fields, t["@_TipoFactorDR"]);
+          opt(fields, t["@_TasaOCuotaDR"]);
+          opt(fields, t["@_ImporteDR"]);
+        }
+      }
+
+      // pago20:ImpuestosP (RetencionesP / TrasladosP).
+      const impP = pago["pago20:ImpuestosP"] || pago["ImpuestosP"];
+      const retP = toArray(
+        impP?.["pago20:RetencionesP"]?.["pago20:RetencionP"] ||
+          impP?.["RetencionesP"]?.["RetencionP"],
+      );
+      for (const r of retP) {
+        req(fields, r["@_ImpuestoP"]);
+        req(fields, r["@_ImporteP"]);
+      }
+      const trasP = toArray(
+        impP?.["pago20:TrasladosP"]?.["pago20:TrasladoP"] ||
+          impP?.["TrasladosP"]?.["TrasladoP"],
+      );
+      for (const t of trasP) {
+        req(fields, t["@_BaseP"]);
+        req(fields, t["@_ImpuestoP"]);
+        req(fields, t["@_TipoFactorP"]);
+        opt(fields, t["@_TasaOCuotaP"]);
+        opt(fields, t["@_ImporteP"]);
+      }
+    }
+  }
 
   return `||${fields.join("|")}||`;
 }
