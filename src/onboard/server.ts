@@ -32,6 +32,7 @@ import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
 import { driftExceeds } from "../fin/autoEmit.js";
+import { FileFolioStore } from "../fin/folioStore.js";
 import { resolveVersion } from "../version.js";
 import { getLatestVersionFromGithub } from "../updateCheck.js";
 import { FileIdempotencyStore } from "../sat/emision/idempotency.js";
@@ -185,6 +186,16 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <button id="addFirma" class="btn btn-primary">Agregar otra e-firma</button>
   <button id="openRecurring" class="btn" style="margin-top:12px">Facturas recurrentes</button>
   <button id="openEmitidas" class="btn" style="margin-top:12px">Facturas por cobrar (PPD)</button>
+  <div style="margin-top:20px; text-align:left">
+    <h3 style="margin:0 0 4px">Foliado (opcional)</h3>
+    <p class="hint" style="margin:0 0 10px">Serie y folio consecutivo de tus comprobantes. Si lo dejás vacío, usamos la serie "A" y arrancamos en 1.</p>
+    <label for="folioSerie">Serie</label>
+    <input id="folioSerie" type="text" maxlength="25" placeholder="A">
+    <label for="folioInicial">Folio inicial</label>
+    <input id="folioInicial" type="number" min="1" step="1" placeholder="1">
+    <button id="saveFolio" class="btn" style="margin-top:10px">Guardar foliado</button>
+    <div id="folioOut" class="status"></div>
+  </div>
   <p class="hint">Ya puedes cerrar esta ventana y volver al agente para pedir tus facturas.</p>
   <div id="listOut" class="status"></div>
   </div>
@@ -326,6 +337,29 @@ const screens = ["screenLogin", "screenList", "screenAdd", "screenRecurring", "s
 function showScreen(id) {
   for (const s of screens) $(s).style.display = s === id ? "block" : "none";
 }
+
+$("saveFolio").addEventListener("click", async () => {
+  const efirmas = (await (await fetch("/efirmas")).json()).efirmas || [];
+  const rfc = efirmas[0]?.rfc;
+  if (!rfc) { status($("folioOut"), "Carga una e-firma primero.", "err"); return; }
+  const serie = $("folioSerie").value.trim();
+  const folioInicial = $("folioInicial").value;
+  const res = await fetch("/api/folio-config", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      rfc,
+      serie: serie || undefined,
+      folioInicial: folioInicial ? Number(folioInicial) : undefined,
+    }),
+  });
+  const body = await res.json();
+  status(
+    $("folioOut"),
+    body.ok ? "Foliado guardado (serie " + body.serie + ")." : "Error: " + (body.error || "error"),
+    body.ok ? "ok" : "err",
+  );
+});
 
 async function refreshList() {
   const res = await fetch("/efirmas");
@@ -658,6 +692,7 @@ export async function startOnboardServer(
   await session.load(keychain);
 
   const recurring = recurringStore ?? new FileRecurringStore();
+  const folioStore = new FileFolioStore();
 
   return new Promise((resolve) => {
     // Rate limit de las rutas de mutación (defensa-en-profundidad; el loopback
@@ -1019,6 +1054,38 @@ export async function startOnboardServer(
             const installed = resolveVersion();
             const latest = await getLatestVersionFromGithub();
             send(200, { installed, latest });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Configura el foliado (Serie + Folio inicial) del contribuyente — control
+        // interno. Loopback. El folio consecutivo lo asigna el MCP en cada emisión.
+        if (req.method === "POST" && req.url === "/api/folio-config") {
+          try {
+            const raw = await readBody(req);
+            const body = JSON.parse(raw) as {
+              rfc?: string;
+              serie?: string;
+              folioInicial?: number;
+            };
+            const rfc = (body.rfc ?? "").toUpperCase();
+            if (!rfc) {
+              send(400, { ok: false, error: "rfc requerido" });
+              return;
+            }
+            await folioStore.configure(rfc, {
+              serie:
+                body.serie !== undefined && body.serie.trim() !== ""
+                  ? body.serie.trim()
+                  : undefined,
+              folioInicial:
+                body.folioInicial !== undefined && Number.isFinite(body.folioInicial)
+                  ? Math.max(1, Math.trunc(body.folioInicial))
+                  : undefined,
+            });
+            send(200, { ok: true, serie: await folioStore.getSerie(rfc) });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }
@@ -1589,7 +1656,6 @@ export async function startOnboardServer(
                 },
                 exportacion: factura.exportacion ?? "01",
                 lugarExpedicion: factura.lugarExpedicion ?? "",
-                serie: "P",
                 idempotencyKey,
               },
               {
@@ -1604,6 +1670,7 @@ export async function startOnboardServer(
                 }),
                 emitidosStore,
                 idempotency: new FileIdempotencyStore(),
+                nextFolio: (rfc) => folioStore.nextFolio(rfc),
               },
             );
 

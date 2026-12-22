@@ -154,6 +154,8 @@ export interface RegistrarPagoDeps {
   stamp: (xmlSellado: string) => Promise<{ uuid: string; xmlTimbrado: string }>;
   emitidosStore: EmitidosStore;
   idempotency: IdempotencyStore;
+  /** Asigna Serie+Folio consecutivo (control interno). Default: serie/folio del input. */
+  nextFolio?: (emisorRfc: string) => Promise<{ serie: string; folio: string }>;
   now?: () => Date;
 }
 
@@ -214,9 +216,13 @@ export async function registrarPago(
   };
   const pago = buildPagoInput(saldo, input.pago);
 
-  const rec: RecInput = {
+  const folio = await (deps.nextFolio ?? (async () => ({
     serie: input.serie ?? '',
     folio: input.folio ?? '',
+  })))(input.emisorRfc);
+  const rec: RecInput = {
+    serie: folio.serie,
+    folio: folio.folio,
     fecha: formatSatFecha((deps.now ?? (() => new Date()))()),
     exportacion: input.exportacion,
     lugarExpedicion: input.lugarExpedicion,

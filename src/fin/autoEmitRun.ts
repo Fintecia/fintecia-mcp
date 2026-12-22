@@ -22,6 +22,8 @@ export interface AutoEmitDeps {
   /** Resuelve el régimen fiscal del emisor (del perfil), o null si no está. */
   getRegimenFiscal: (emisorRfc: string) => Promise<string | null>;
   idempotencyStore: IdempotencyStore;
+  /** Asigna Serie+Folio consecutivo (control interno). Default: serie/folio vacíos. */
+  nextFolio?: (emisorRfc: string) => Promise<{ serie: string; folio: string }>;
   now?: () => Date;
   notify?: (event: string, data?: Record<string, unknown>) => void;
 }
@@ -83,6 +85,12 @@ export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
       results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_prefill" });
       continue;
     }
+    // Foliado consecutivo (control interno): auto-asignado.
+    const folio = await (deps.nextFolio ?? (async () => ({ serie: "", folio: "" })))(
+      rec.emisorRfc,
+    );
+    base.serie = folio.serie;
+    base.folio = folio.folio;
 
     // Idempotencia per-ciclo: la clave cambia cada vencimiento, así que una
     // reemisión en un ciclo FUTURO no queda bloqueada por el replay.
