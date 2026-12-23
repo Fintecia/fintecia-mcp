@@ -1,6 +1,7 @@
 import { View, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Combobox } from '@/components/ui/combobox';
+import { PeriodSelector } from '@/components/PeriodSelector';
 import { Text } from '@/components/ui/text';
 import { useNotifications } from '@/lib/notifications';
 import { useTaxpayer } from '@/lib/taxpayer-context';
@@ -65,6 +66,10 @@ export function TaxpayerBar() {
               <Text className="text-sm font-semibold text-foreground">Agregar contribuyente</Text>
             </Pressable>
           )}
+          {/* Selector global de periodo fiscal (issue #263): mes/trimestre/año. */}
+          <View className="w-44">
+            <PeriodSelector />
+          </View>
           <Pressable
             onPress={() => router.push('/notificaciones')}
             accessibilityRole="button"

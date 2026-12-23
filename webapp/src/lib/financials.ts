@@ -42,7 +42,10 @@ export interface FinancialsState {
   error: string | null;
 }
 
-export function useFinancials(rfc: string | null | undefined): FinancialsState {
+export function useFinancials(
+  rfc: string | null | undefined,
+  periodKey?: string,
+): FinancialsState {
   const [state, setState] = useState<FinancialsState>({
     data: null,
     loading: !!(rfc ?? "").trim(),
@@ -58,7 +61,7 @@ export function useFinancials(rfc: string | null | undefined): FinancialsState {
         const res = await fetchApi("/api/financials", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ taxpayerRfc: target }),
+          body: JSON.stringify({ taxpayerRfc: target, ...(periodKey ? { periodKey } : {}) }),
         });
         if (!res.ok) throw new Error(`financials falló: ${res.status}`);
         const data = (await res.json()) as Financials;
@@ -70,7 +73,7 @@ export function useFinancials(rfc: string | null | undefined): FinancialsState {
     return () => {
       cancelled = true;
     };
-  }, [rfc]);
+  }, [rfc, periodKey]);
 
   return state;
 }

@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/ca
 import { useFinancials } from '@/lib/financials';
 import { formatMxn, moneyAmount } from '@/lib/money';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { usePeriod } from '@/lib/period-context';
 import { useUpdateNotice } from '@/lib/use-update';
 
 /**
@@ -15,7 +16,8 @@ import { useUpdateNotice } from '@/lib/use-update';
 
 export default function DashboardScreen() {
   const { effectiveRfc } = useTaxpayer();
-  const { data: financials, loading: finLoading } = useFinancials(effectiveRfc);
+  const { periodKey } = usePeriod();
+  const { data: financials, loading: finLoading } = useFinancials(effectiveRfc, periodKey);
   const update = useUpdateNotice();
 
   const balances = financials?.balances;
