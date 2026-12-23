@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchApi } from '@/lib/api';
-import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { View, ScrollView, ActivityIndicator, Modal, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { useProfile } from '@/lib/profile';
@@ -14,6 +14,14 @@ import { ListToolbar } from '@/components/ListToolbar';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { useListQuery } from '@/lib/list';
 import { buildPedirFacturaMessage } from '@/lib/pedir-factura';
+import { formatMxn } from '@/lib/money';
+import {
+  sugerirCandidatos,
+  matchRecibidaQuery,
+  esRecibida,
+  deriveProveedores,
+} from '@/lib/vincular-factura';
+import type { CfdiEntry } from '@/lib/cfdi';
 
 interface Gasto {
   id: string;
@@ -23,6 +31,7 @@ interface Gasto {
   proveedorRfc?: string;
   proveedorNombre?: string;
   fecha?: string;
+  cfdiUuid?: string;
   estadoFactura: 'pendiente_factura' | 'factura_recibida';
   createdAt: string;
   updatedAt: string;
@@ -33,6 +42,7 @@ type EstadoFilter = 'todas' | 'pendiente_factura' | 'factura_recibida';
 const EMPTY_FORM = {
   concepto: '',
   monto: '',
+  proveedorRfc: '',
   proveedorNombre: '',
   usoCfdi: '',
   formaPago: '',
@@ -99,10 +109,55 @@ export default function GastosScreen() {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
 
+  // CFDI recibidos del RFC (emisores), cargados una vez para el buscador de
+  // proveedores (issue #262) y el modal de vínculo. `null` mientras carga.
+  const [recibidas, setRecibidas] = useState<CfdiEntry[] | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchApi('/api/cfdi', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ rfc: rfc ?? '', limit: 5000 }),
+        });
+        const data = (await res.json()) as { cfdis?: CfdiEntry[] };
+        if (!res.ok) throw new Error('no se pudo cargar');
+        if (!cancelled) setRecibidas((data.cfdis ?? []).filter(esRecibida));
+      } catch (e) {
+        if (!cancelled) setLinkError(`No se pudieron cargar las facturas: ${String(e)}`);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rfc]);
+
+  // Vínculo asistido (issue #262): modal para elegir la factura recibida que
+  // corresponde al gasto. `vinculando` = gasto en proceso; `linkQuery` =
+  // búsqueda dentro del modal. El matching es asistido (el usuario elige).
+  const [vinculando, setVinculando] = useState<Gasto | null>(null);
+  const [linkQuery, setLinkQuery] = useState('');
+
   const usoCfdiOptions = toComboboxOptions(catalogos?.usoCfdi ?? []);
   const formaPagoOptions = toComboboxOptions(catalogos?.formaPago ?? []);
+  const proveedorOptions = deriveProveedores(recibidas ?? []).map((p) => ({
+    value: p.rfc,
+    label: p.nombre ? `${p.nombre} · ${p.rfc}` : p.rfc,
+  }));
 
   const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((f) => ({ ...f, ...patch }));
+
+  // Al elegir un proveedor del buscador, guarda RFC + nombre (razón social).
+  const setProveedor = (rfcProveedor: string) => {
+    const proveedor = deriveProveedores(recibidas ?? []).find((p) => p.rfc === rfcProveedor);
+    set({
+      proveedorRfc: rfcProveedor,
+      proveedorNombre: proveedor?.nombre ?? undefined,
+    });
+  };
 
   const guardarGasto = async (): Promise<boolean> => {
     const monto = Number(form.monto);
@@ -121,6 +176,7 @@ export default function GastosScreen() {
           action: 'create',
           concepto: form.concepto.trim(),
           monto,
+          proveedorRfc: form.proveedorRfc.trim() || undefined,
           proveedorNombre: form.proveedorNombre.trim() || undefined,
         }),
       });
@@ -194,14 +250,18 @@ export default function GastosScreen() {
     }
   };
 
-  const marcar = async (action: 'markRecibida' | 'desmarcar', gastoId: string) => {
+  const marcar = async (
+    action: 'markRecibida' | 'desmarcar',
+    gastoId: string,
+    cfdiUuid?: string,
+  ) => {
     setMutatingId(gastoId);
     setError(null);
     try {
       const res = await fetchApi('/api/gastos', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ taxpayerRfc: rfc, action, gastoId }),
+        body: JSON.stringify({ taxpayerRfc: rfc, action, gastoId, cfdiUuid }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'no se pudo actualizar');
@@ -211,6 +271,27 @@ export default function GastosScreen() {
     } finally {
       setMutatingId(null);
     }
+  };
+
+  // Abre el modal de vínculo (issue #262). Las facturas recibidas ya están
+  // cargadas en `recibidas` (useEffect al montar).
+  const abrirVinculo = (gasto: Gasto) => {
+    setVinculando(gasto);
+    setLinkQuery('');
+  };
+
+  const confirmarRecibida = async (gastoId: string, cfdiUuid?: string) => {
+    setVinculando(null);
+    await marcar('markRecibida', gastoId, cfdiUuid);
+  };
+
+  const recibidasParaVincular = (): CfdiEntry[] => {
+    if (!vinculando || !recibidas) return [];
+    const q = linkQuery.trim();
+    if (q === '') {
+      return sugerirCandidatos(vinculando, recibidas);
+    }
+    return recibidas.filter((c) => matchRecibidaQuery(c, q));
   };
 
   const chips = [
@@ -241,7 +322,9 @@ export default function GastosScreen() {
           loading={mutatingId === g.id}
           textClassName="text-sm font-semibold"
           className="mt-3"
-          onPress={() => marcar(pendiente ? 'markRecibida' : 'desmarcar', g.id)}
+          onPress={() =>
+            pendiente ? void abrirVinculo(g) : void marcar('desmarcar', g.id)
+          }
         >
           {pendiente ? 'Marcar recibida' : 'Deshacer'}
         </Button>
@@ -280,13 +363,18 @@ export default function GastosScreen() {
             placeholder="Monto (MXN)"
             keyboardType="decimal-pad"
           />
-          <Input
-            value={form.proveedorNombre}
-            onChangeText={(t) => set({ proveedorNombre: t })}
-            placeholder="Proveedor (opcional)"
-            autoCapitalize="words"
-            autoCorrect={false}
-          />
+          <View className="relative z-10">
+            <Text className="mb-1.5 text-sm font-semibold text-foreground">Proveedor (opcional)</Text>
+            <Combobox
+              options={proveedorOptions}
+              value={form.proveedorRfc}
+              onValueChange={setProveedor}
+              placeholder="Buscar por RFC o razón social"
+              searchPlaceholder="Buscar proveedor..."
+              emptyText="Sin proveedores (descarga facturas para poblarlo)"
+              clearable
+            />
+          </View>
 
           <View className="relative z-20">
             <Text className="mb-1.5 text-sm font-semibold text-foreground">Uso de CFDI</Text>
@@ -358,6 +446,87 @@ export default function GastosScreen() {
           </View>
         )}
       </View>
+
+      <Modal
+        visible={vinculando !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVinculando(null)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 p-4">
+          <View className="max-h-[85%] w-full max-w-xl rounded-2xl border border-border bg-card p-5">
+            <View className="mb-3 flex-row items-start justify-between gap-3">
+              <View className="flex-1">
+                <Text className="text-base font-bold text-foreground">Vincular factura</Text>
+                {vinculando ? (
+                  <Text variant="muted" className="mt-1 text-sm">
+                    {vinculando.concepto} · {money(vinculando.monto)}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable onPress={() => setVinculando(null)} accessibilityRole="button">
+                <Text variant="small" className="font-semibold text-muted-foreground">Cerrar</Text>
+              </Pressable>
+            </View>
+
+            <Text variant="muted" className="mb-3 text-xs leading-relaxed">
+              Elige la factura recibida que corresponde a este gasto, o búscala.
+            </Text>
+
+            <Input
+              value={linkQuery}
+              onChangeText={setLinkQuery}
+              placeholder="Buscar por proveedor, RFC, serie, folio o UUID"
+              autoCorrect={false}
+              className="mb-3"
+            />
+
+            {linkError ? (
+              <Text variant="small" className="mb-3 rounded-lg bg-destructive/10 p-3 text-destructive">
+                {linkError}
+              </Text>
+            ) : null}
+
+            {recibidas === null ? (
+              <ActivityIndicator size="large" color="#0B57D0" className="my-8" />
+            ) : recibidasParaVincular().length === 0 ? (
+              <Text variant="muted" className="my-6 text-center text-sm">
+                {linkQuery.trim() !== ''
+                  ? 'Sin resultados para tu búsqueda.'
+                  : 'No hay facturas recibidas que coincidan.'}
+              </Text>
+            ) : (
+              <ScrollView className="mb-3 max-h-[40vh]">
+                <View className="gap-2">
+                  {recibidasParaVincular().map((c) => (
+                    <Pressable
+                      key={c.uuid}
+                      onPress={() => void confirmarRecibida(vinculando!.id, c.uuid)}
+                      className="rounded-xl border border-border px-3 py-2.5"
+                      accessibilityRole="button"
+                    >
+                      <Text className="text-sm font-semibold text-foreground">
+                        {c.emisorNombre ?? c.emisorRfc}
+                      </Text>
+                      <Text variant="muted" className="mt-0.5 text-xs">
+                        {c.fecha?.slice(0, 10) ?? '—'} · {formatMxn(c.total)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+            )}
+
+            <Button
+              variant="outline"
+              onPress={() => void confirmarRecibida(vinculando!.id)}
+              textClassName="text-sm font-semibold"
+            >
+              Marcar recibida sin vincular
+            </Button>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
