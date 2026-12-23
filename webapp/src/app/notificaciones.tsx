@@ -100,10 +100,17 @@ export default function NotificacionesScreen() {
                     </Text>
                   ) : data.downloadStatus.lastRun ? (
                     data.downloadStatus.lastRun.status === 'completed' ? (
-                      <Text variant="muted" className="mt-1 text-xs">
-                        Se descargaron {data.downloadStatus.lastRun.itemCount} facturas ·{' '}
-                        {new Date(data.downloadStatus.lastRun.finishedAt ?? '').toLocaleString('es-MX')}
-                      </Text>
+                      <Pressable
+                        onPress={() =>
+                          router.push({ pathname: '/facturas', params: { nuevas: data.downloadStatus?.lastRun?.requestKey ?? '' } })
+                        }
+                        accessibilityRole="button"
+                      >
+                        <Text variant="muted" className="mt-1 text-xs">
+                          Se descargaron {data.downloadStatus.lastRun.itemCount} facturas ·{' '}
+                          {new Date(data.downloadStatus.lastRun.finishedAt ?? '').toLocaleString('es-MX')} · Ver nuevas
+                        </Text>
+                      </Pressable>
                     ) : (
                       <Text variant="muted" className="mt-1 text-xs">
                         La última descarga falló{data.downloadStatus.lastRun.error ? `: ${data.downloadStatus.lastRun.error}` : '.'}

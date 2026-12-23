@@ -113,6 +113,7 @@ describe("summarizeDownloadStatus (issue #257)", () => {
     expect(status.lastRun?.status).toBe("completed");
     expect(status.lastRun?.itemCount).toBe(42);
     expect(status.lastRun?.finishedAt).toBe("2026-12-21T10:00:00.000Z");
+    expect(status.lastRun?.requestKey).toBe("A_1_2");
     expect(status.history.map((h) => h.jobId)).toEqual([running.jobId, done.jobId]);
   });
 
