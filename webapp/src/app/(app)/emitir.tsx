@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchApi } from '@/lib/api';
-import { View, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
+import { View, Pressable, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
@@ -14,6 +14,7 @@ import { ConceptoSearch } from '@/components/ConceptoSearch';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { useProfile } from '@/lib/profile';
 import { esMontoPositivo } from '@/lib/validar-factura';
+import { facturaFileName, openPdfBase64 } from '@/components/pdf';
 
 interface Client {
   id: string;
@@ -231,6 +232,19 @@ export default function EmitirScreen() {
     }
   };
 
+  // "Ver PDF" (issue #260): el PDF llega como base64. Abrirlo con un data-URL
+  // (`Linking.openURL`) no es confiable en RN; acá se escribe al cache y se
+  // abre con el viewer nativo (Quick Look / ACTION_VIEW), con fallback a
+  // data-URL en web. Ver `@/components/pdf`.
+  const abrirPdf = async () => {
+    if (!result) return;
+    try {
+      await openPdfBase64(result.pdfBase64, facturaFileName(result.uuid));
+    } catch {
+      setError('No se pudo abrir el PDF. Intenta de nuevo.');
+    }
+  };
+
   return (
     <ScrollView className="flex-1 bg-background">
       <Header>
@@ -255,7 +269,7 @@ export default function EmitirScreen() {
             <Price amount={result.total} currency="MXN" locale="es-MX" textClassName="text-sm font-normal" />
             <Button
               textClassName="text-sm font-semibold"
-              onPress={() => Linking.openURL(`data:application/pdf;base64,${result.pdfBase64}`)}
+              onPress={() => void abrirPdf()}
             >
               Ver PDF
             </Button>

@@ -97,6 +97,7 @@ export default function GastosScreen() {
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState(false);
 
   const usoCfdiOptions = toComboboxOptions(catalogos?.usoCfdi ?? []);
   const formaPagoOptions = toComboboxOptions(catalogos?.formaPago ?? []);
@@ -177,6 +178,10 @@ export default function GastosScreen() {
     try {
       if (typeof nav?.share === 'function') {
         await nav.share({ text: message, title: 'Pedir factura' });
+        // Confirma visiblemente el share exitoso (issue #260 / W11): antes solo
+        // el fallback de clipboard mostraba "✓ copiado"; el share quedaba mudo.
+        setShared(true);
+        setTimeout(() => setShared(false), 4000);
       } else if (typeof nav?.clipboard?.writeText === 'function') {
         await nav.clipboard.writeText(message);
         setCopied(true);
@@ -317,6 +322,12 @@ export default function GastosScreen() {
           >
             Compartir pedido
           </Button>
+
+          {shared ? (
+            <Text variant="small" className="rounded-lg bg-secondary p-3 text-foreground">
+              Gasto registrado y pedido compartido ✓
+            </Text>
+          ) : null}
 
           {copied ? (
             <Text variant="small" className="rounded-lg bg-secondary p-3 text-foreground">

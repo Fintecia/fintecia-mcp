@@ -21,6 +21,19 @@ import { formatMxn } from '@/lib/money';
 
 const PAGE_SIZE = 25;
 
+/**
+ * Tope del índice local de CFDI que se carga en una sola leída.
+ *
+ * El modo es `client` (issue #260 / W9): `loadAll` baja el índice completo del
+ * RFC y el search + chips + paginación corren en memoria. El universo es
+ * local-chico — los CFDI ya descargados a la máquina por UN contribuyente
+ * (unas pocas miles como máximo, incluso con descargas mensuales de varios
+ * años) — así que paginar contra el backend no aporta. Este tope reemplaza el
+ * `limit: 100000` mágico ("sin límite") por una red de seguridad explícita
+ * contra un índice patológico; en la práctica no debería alcanzarse.
+ */
+const MAX_LOCAL_CFDI = 5000;
+
 // Campos de búsqueda (espejo del `matchesQuery` del MCP, ahora client-side).
 const SEARCH_FIELDS = ['emisorNombre', 'receptorNombre', 'serie', 'folio', 'uuid'] as const;
 
@@ -46,7 +59,7 @@ export default function FacturasScreen() {
         const res = await fetchApi('/api/cfdi', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ rfc: rfc ?? '', limit: 100000 }),
+          body: JSON.stringify({ rfc: rfc ?? '', limit: MAX_LOCAL_CFDI }),
         });
         if (!res.ok) throw new Error(`cfdi falló: ${res.status}`);
         const data = (await res.json()) as { cfdis?: CfdiEntry[] };

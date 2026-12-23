@@ -64,7 +64,7 @@ export default function LoginScreen() {
           icon={<GoogleIcon />}
           textClassName="text-[15px] font-semibold"
         >
-          Iniciar sesión con Google
+          {loading ? 'Iniciando…' : 'Iniciar sesión con Google'}
         </Button>
 
         {error ? (
