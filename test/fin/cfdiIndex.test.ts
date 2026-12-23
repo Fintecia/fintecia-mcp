@@ -100,6 +100,7 @@ describe("toIndexEntry", () => {
       fecha: "2024-01-15T10:30:00",
       total: 2171.2,
       tipoDeComprobante: "I",
+      metodoPago: "PUE",
       tipo: "emitidos",
       requestKey: "AAA010101AAA_2026-01-01_2026-01-31",
       zipFile: "000.zip",

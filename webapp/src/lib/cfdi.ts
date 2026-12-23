@@ -19,7 +19,34 @@ export interface CfdiEntry {
   fecha: string;
   total: number;
   tipoDeComprobante: string;
+  /** Método de pago (PUE/PPD); null para RECs y nómina (issue #258). */
+  metodoPago: string | null;
   tipo: string;
+}
+
+/**
+ * Filtros del listado de facturas (S6). `pendientes` = emitidas PPD
+ * (`metodoPago === 'PPD'`) — la exclusión de "ya pagadas del todo" es un
+ * follow-up (no se indexa `pagosComplemento` aún).
+ */
+export type FacturaDirection = 'todas' | 'recibidas' | 'emitidas' | 'pendientes';
+
+/** Predicado de dirección del listado de facturas (modo `client`). */
+export function matchesFacturaDirection(
+  entry: CfdiEntry,
+  direction: FacturaDirection,
+): boolean {
+  switch (direction) {
+    case 'emitidas':
+      return entry.tipo === 'emitidos';
+    case 'recibidas':
+      return entry.tipo !== 'emitidos';
+    case 'pendientes':
+      return entry.tipo === 'emitidos' && entry.metodoPago === 'PPD';
+    case 'todas':
+    default:
+      return true;
+  }
 }
 
 /** CFDI parseado (subconjunto de campos para el detalle, sin secretos). */
