@@ -1587,6 +1587,7 @@ export async function startOnboardServer(
               store,
               autoDownload: readAutoDownloadSettings(),
               downloadsDir: defaultDownloadsDir(),
+              downloadStatus: autoDownload?.getStatus() ?? null,
             });
             send(200, result);
           } catch (err) {
@@ -1597,13 +1598,18 @@ export async function startOnboardServer(
 
         // Auto-descarga (GET read / POST update). El POST persiste la config en
         // el archivo y re-aplica el loop (stop → start) vía el controlador.
+        // Issue #257: el POST además acepta `action: run-now` (descarga
+        // inmediata) y `action: status`; el GET devuelve también el estado.
         if (req.url === "/api/auto-download" && (req.method === "GET" || req.method === "POST")) {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
             return;
           }
           if (req.method === "GET") {
-            send(200, { autoDownload: readAutoDownloadSettings() });
+            send(200, {
+              autoDownload: readAutoDownloadSettings(),
+              status: autoDownload?.getStatus() ?? null,
+            });
             return;
           }
           try {
@@ -1611,7 +1617,23 @@ export async function startOnboardServer(
               rfc?: string;
               enabled?: boolean;
               frequencyHours?: number;
+              action?: string;
             };
+            // Descarga inmediata (#257): dispara el trigger del controller.
+            if (body.action === "run-now") {
+              if (!autoDownload) {
+                send(200, { ok: false, error: "auto-descarga no disponible" });
+                return;
+              }
+              await autoDownload.runNow(body.rfc);
+              send(200, { ok: true, started: true, status: autoDownload.getStatus() });
+              return;
+            }
+            // Estado + historial (issue #257).
+            if (body.action === "status") {
+              send(200, { ok: true, status: autoDownload?.getStatus() ?? null });
+              return;
+            }
             let settings: AutoDownloadSettings;
             if (body.rfc !== undefined && body.enabled !== undefined) {
               settings = setAutoDownloadEnabled(body.rfc, body.enabled === true);
@@ -1622,7 +1644,7 @@ export async function startOnboardServer(
               return;
             }
             autoDownload?.apply(settings);
-            send(200, { autoDownload: settings });
+            send(200, { autoDownload: settings, status: autoDownload?.getStatus() ?? null });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }

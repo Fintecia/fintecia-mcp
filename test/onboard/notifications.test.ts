@@ -105,4 +105,24 @@ describe("buildNotifications", () => {
     expect(new Date(result.lastSyncAt!).getTime()).toBe(mtime.getTime());
     rmSync(dir, { recursive: true, force: true });
   });
+
+  test("downloadStatus defaults to null when not injected", async () => {
+    const result = await buildNotifications({
+      store: memoryStore({}),
+      autoDownload: { frequencyHours: 24, enabledRfcs: [] },
+      downloadsDir: mkdtempSync(path.join(tmpdir(), "notif-status-")),
+    });
+    expect(result.downloadStatus).toBeNull();
+  });
+
+  test("downloadStatus passes through the injected status", async () => {
+    const status = { state: "idle" as const, runningPhase: null, lastRun: null, history: [] };
+    const result = await buildNotifications({
+      store: memoryStore({}),
+      autoDownload: { frequencyHours: 24, enabledRfcs: [] },
+      downloadsDir: mkdtempSync(path.join(tmpdir(), "notif-status-")),
+      downloadStatus: status,
+    });
+    expect(result.downloadStatus).toBe(status);
+  });
 });

@@ -19,7 +19,13 @@ import {
   type FielProvider,
 } from "./sat/fielProvider.js";
 import { extractRazonSocial } from "./fiel/fiel.js";
-import { InMemoryJobStore, type DownloadJob, type JobStore } from "./sat/jobs.js";
+import {
+  InMemoryJobStore,
+  summarizeDownloadStatus,
+  type DownloadJob,
+  type DownloadStatus,
+  type JobStore,
+} from "./sat/jobs.js";
 import {
   FileDownloadArtifactStore,
   buildRequestKey,
@@ -450,6 +456,17 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     if (!controller) {
       return json({ ok: false, error: "auto-descarga no disponible" });
     }
+    // Acción: descarga inmediata (default T-1) — dispara el trigger del
+    // controller (issue #257). Devuelve el estado posterior al arranque.
+    if (input.action === "run-now") {
+      const rfc = typeof input.rfc === "string" ? input.rfc : undefined;
+      await controller.runNow(rfc);
+      return json({ ok: true, started: true, status: controller.getStatus() });
+    }
+    // Acción: estado + historial reciente (idle/running + última corrida).
+    if (input.action === "status") {
+      return json({ ok: true, status: controller.getStatus() });
+    }
     // SET frecuencia global.
     if (input.frequencyHours !== undefined && input.rfc === undefined) {
       const settings = setAutoDownloadFrequency(Number(input.frequencyHours));
@@ -755,6 +772,7 @@ async function runDownloadJob(
       phase: "upload",
       finishedAt: new Date().toISOString(),
       result: { accepted: 0, rejected: 0, cfdiCount: 0 },
+      itemCount: 0,
     });
     return;
   }
@@ -779,6 +797,7 @@ async function runDownloadJob(
       rejected: uploadResult.rejected.length,
       cfdiCount: uploadResult.totalFiles,
     },
+    itemCount: uploadResult.totalFiles,
   });
 
   // KEEP the downloaded packages on disk after upload. The upload "success"
@@ -858,6 +877,15 @@ export interface AutoDownloadController {
   getSettings(): AutoDownloadSettings;
   apply(settings: AutoDownloadSettings): AutoDownloadSettings;
   stop(): void;
+  /**
+   * Dispara UNA descarga inmediata (issue #257). Sin `rfc` usa el trigger
+   * actual (respeta `enabledRfcs`); con `rfc` descarga solo ese contribuyente
+   * (default T-1). La descarga es fire-and-forget: los jobs quedan en el
+   * store y se observan vía `getStatus()`.
+   */
+  runNow(rfc?: string): Promise<void>;
+  /** Estado actual (idle/running + última corrida + historial reciente). */
+  getStatus(): DownloadStatus;
 }
 
 export function createAutoDownloadController(
@@ -866,6 +894,9 @@ export function createAutoDownloadController(
 ): AutoDownloadController {
   let loop: AutoDownloadLoop | null = null;
   let settings: AutoDownloadSettings = readAutoDownloadSettings();
+  // Store ESTABLE (issue #257): el historial de corridas sobrevive al
+  // stop→start del loop (apply re-crea el trigger pero reusa el store).
+  const jobStore = deps.jobStore ?? new InMemoryJobStore();
 
   // Step de auto-emisión (FEP #251 T2): al final de cada tick de descarga,
   // emite las facturas recurrentes vencidas con `autoEmit`. Un error acá NO
@@ -945,17 +976,22 @@ export function createAutoDownloadController(
     }
   };
 
+  const makeTrigger = (): (() => Promise<void>) =>
+    createAutoDownloadTrigger(
+      deps,
+      (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
+      { ...opts, enabledRfcs: new Set(settings.enabledRfcs), afterTick: autoEmitStep },
+    );
+
+  // El trigger actual refleja `settings` (los enabledRfcs del momento).
+  let trigger = makeTrigger();
+
   const apply = (next: AutoDownloadSettings): AutoDownloadSettings => {
     loop?.stop();
     loop = null;
     settings = next;
+    trigger = makeTrigger();
     if (settings.enabledRfcs.length > 0) {
-      const jobStore = deps.jobStore ?? new InMemoryJobStore();
-      const trigger = createAutoDownloadTrigger(
-        deps,
-        (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-        { ...opts, enabledRfcs: new Set(settings.enabledRfcs), afterTick: autoEmitStep },
-      );
       loop = startAutoDownload(
         { enabled: true, frequencyHours: settings.frequencyHours },
         trigger,
@@ -964,6 +1000,23 @@ export function createAutoDownloadController(
     }
     return settings;
   };
+
+  // Descarga inmediata (#257): sin RFC usa el trigger actual (respeta
+  // enabledRfcs); con RFC dispara solo ese contribuyente (default T-1).
+  const runNow = async (rfc?: string): Promise<void> => {
+    if (rfc && rfc.trim() !== "") {
+      const oneOff = createAutoDownloadTrigger(
+        deps,
+        (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
+        { ...opts, enabledRfcs: new Set([rfc.trim().toUpperCase()]), afterTick: autoEmitStep },
+      );
+      await oneOff();
+      return;
+    }
+    await trigger();
+  };
+
+  const getStatus = (): DownloadStatus => summarizeDownloadStatus(jobStore.recent());
 
   // Arranque inicial según la config persistida (sin RFC habilitados → sin loop).
   apply(settings);
@@ -975,6 +1028,8 @@ export function createAutoDownloadController(
       loop?.stop();
       loop = null;
     },
+    runNow,
+    getStatus,
   };
 }
 

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ScrollView, View, Pressable, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
@@ -7,6 +8,7 @@ import { ListToolbar } from '@/components/ListToolbar';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { useListQuery } from '@/lib/list';
 import { fetchApi } from '@/lib/api';
+import { useAutoDownload } from '@/lib/autoDownload';
 import type { CfdiEntry } from '@/lib/cfdi';
 import { formatMxn } from '@/lib/money';
 
@@ -36,6 +38,7 @@ function matchesQuery(entry: CfdiEntry, query: string): boolean {
 export default function FacturasScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
+  const { status: downloadStatus, refresh: refreshDownload } = useAutoDownload();
 
   const list = useListQuery<CfdiEntry, Direction>(
     {
@@ -69,6 +72,30 @@ export default function FacturasScreen() {
     { value: 'emitidas' as const, label: 'Emitidas' },
   ];
 
+  // Estado de la descarga (issue #257): banner de progreso + recarga de la
+  // lista cuando una corrida termina.
+  const reload = list.reload;
+  const downloadRunning = downloadStatus?.state === 'running';
+  const downloadBanner = downloadRunning
+    ? downloadStatus?.runningPhase === 'upload'
+      ? 'Se está procesando una descarga…'
+      : 'Se está corriendo una descarga…'
+    : null;
+
+  // Polling mientras corre, para reflejar el estado en pantalla.
+  useEffect(() => {
+    if (!downloadRunning) return;
+    const t = setInterval(() => void refreshDownload(), 5000);
+    return () => clearInterval(t);
+  }, [downloadRunning, refreshDownload]);
+
+  // Al terminar una corrida (running → idle), recargá la lista de CFDI.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !downloadRunning) reload();
+    wasRunning.current = downloadRunning;
+  }, [downloadRunning, reload]);
+
   return (
     <ScrollView className="flex-1 bg-background">
       <Header>
@@ -96,11 +123,19 @@ export default function FacturasScreen() {
           <Text variant="small" className="mb-4 rounded-lg bg-destructive/10 p-3 text-destructive">{list.error}</Text>
         ) : null}
 
+        {downloadBanner ? (
+          <Text variant="small" className="mb-4 rounded-lg bg-secondary p-3 text-foreground">{downloadBanner}</Text>
+        ) : null}
+
         {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            {list.query ? 'Sin resultados para tu búsqueda.' : 'Todavía no hay CFDI descargados para este RFC.'}
+            {list.query
+              ? 'Sin resultados para tu búsqueda.'
+              : downloadRunning
+                ? 'Todavía no hay CFDI. La descarga está en curso.'
+                : 'No hay facturas descargadas.'}
           </Text>
         ) : (
           <View className="gap-3">

@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchApi } from "./api";
+import type { DownloadStatus } from "./autoDownload";
 
 export interface CredentialNotification {
   rfc: string;
@@ -21,6 +22,8 @@ export interface NotificationsResult {
   credenciales: CredentialNotification[];
   autoDownload: { frequencyHours: number; enabledRfcs: string[] };
   lastSyncAt: string | null;
+  /** Estado/historial de descargas (issue #257). Null si no hay controlador. */
+  downloadStatus: DownloadStatus | null;
 }
 
 export interface NotificationsState {

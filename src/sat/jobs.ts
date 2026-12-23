@@ -29,6 +29,8 @@ export interface DownloadJob {
   finishedAt?: string;
   result?: DownloadJobResult;
   error?: string;
+  /** Conteo de facturas bajadas en la corrida (totalFiles del upload). */
+  itemCount?: number;
 }
 
 export interface NewJobInput {
@@ -43,6 +45,8 @@ export interface JobStore {
   get(jobId: string): DownloadJob | undefined;
   update(jobId: string, patch: Partial<DownloadJob>): DownloadJob | undefined;
   lastCompleted(): DownloadJob | undefined;
+  /** Jobs más recientes primero, máximo `limit` (default 20). */
+  recent(limit?: number): DownloadJob[];
 }
 
 export class InMemoryJobStore implements JobStore {
@@ -84,4 +88,70 @@ export class InMemoryJobStore implements JobStore {
     }
     return undefined;
   }
+
+  recent(limit = 20): DownloadJob[] {
+    const out: DownloadJob[] = [];
+    for (let i = this.order.length - 1; i >= 0 && out.length < limit; i--) {
+      const job = this.jobs.get(this.order[i]);
+      if (job) out.push(job);
+    }
+    return out;
+  }
+}
+
+// ── Estado / historial de descargas (puro, #257) ──────────────────────────
+
+export type DownloadRunState = "idle" | "running";
+
+export interface DownloadRunRecord {
+  jobId: string;
+  status: DownloadJobStatus;
+  phase: DownloadPhase | null;
+  rfc: string;
+  startedAt: string;
+  finishedAt: string | null;
+  itemCount: number;
+  error: string | null;
+}
+
+export interface DownloadStatus {
+  state: DownloadRunState;
+  /** Fase del job en curso (autentica/solicitud/verificacion/descarga/upload). */
+  runningPhase: DownloadPhase | null;
+  /** Última corrida terminada (completed o failed); null si no hay ninguna. */
+  lastRun: DownloadRunRecord | null;
+  /** Historial reciente (más reciente primero), máximo `historyLimit`. */
+  history: DownloadRunRecord[];
+}
+
+function toRunRecord(job: DownloadJob): DownloadRunRecord {
+  return {
+    jobId: job.jobId,
+    status: job.status,
+    phase: job.phase ?? null,
+    rfc: job.rfc,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt ?? null,
+    itemCount: job.itemCount ?? job.result?.cfdiCount ?? 0,
+    error: job.error ?? null,
+  };
+}
+
+/**
+ * Normaliza el estado de las descargas para la UI (#257): idle/running +
+ * última corrida terminada + historial reciente. `jobs` debe venir ordenado
+ * del más reciente al más viejo (como `JobStore.recent()`).
+ */
+export function summarizeDownloadStatus(
+  jobs: DownloadJob[],
+  historyLimit = 5,
+): DownloadStatus {
+  const runningJob = jobs.find((j) => j.status === "running");
+  const lastFinished = jobs.find((j) => j.status !== "running");
+  return {
+    state: runningJob ? "running" : "idle",
+    runningPhase: runningJob?.phase ?? null,
+    lastRun: lastFinished ? toRunRecord(lastFinished) : null,
+    history: jobs.slice(0, historyLimit).map(toRunRecord),
+  };
 }
