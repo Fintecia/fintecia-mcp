@@ -204,11 +204,22 @@ export default function ConfiguracionScreen() {
 
           {downloadNotice ? (
             <View className="flex-row items-center justify-between gap-3 rounded-lg bg-secondary p-3">
-              <Text variant="small" className="flex-1 text-foreground">
-                {downloadNotice.status === 'completed'
-                  ? `Se descargaron ${downloadNotice.itemCount} facturas ✓`
-                  : 'La descarga falló. Revisá el historial.'}
-              </Text>
+              <Pressable
+                onPress={() =>
+                  downloadNotice.status === 'completed'
+                    ? router.push({ pathname: '/facturas', params: { nuevas: downloadNotice.requestKey } })
+                    : undefined
+                }
+                disabled={downloadNotice.status !== 'completed'}
+                className="flex-1"
+                accessibilityRole="button"
+              >
+                <Text variant="small" className="text-foreground">
+                  {downloadNotice.status === 'completed'
+                    ? `Se descargaron ${downloadNotice.itemCount} facturas ✓ · Ver nuevas`
+                    : 'La descarga falló. Revisá el historial.'}
+                </Text>
+              </Pressable>
               <Pressable onPress={dismissNotice} accessibilityRole="button">
                 <Text variant="small" className="text-muted-foreground">Descartar</Text>
               </Pressable>

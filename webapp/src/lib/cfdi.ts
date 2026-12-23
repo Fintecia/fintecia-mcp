@@ -22,6 +22,8 @@ export interface CfdiEntry {
   /** Método de pago (PUE/PPD); null para RECs y nómina (issue #258). */
   metodoPago: string | null;
   tipo: string;
+  /** Clave del request de descarga (rfc + periodo). Base del filtro "nuevas" (#261). */
+  requestKey: string;
 }
 
 /**

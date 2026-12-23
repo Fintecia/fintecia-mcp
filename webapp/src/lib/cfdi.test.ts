@@ -14,6 +14,7 @@ function entry(overrides: Partial<CfdiEntry> = {}): CfdiEntry {
     tipoDeComprobante: 'I',
     tipo: 'emitidos',
     metodoPago: null,
+    requestKey: 'AAA010101AAA_2024-01-01_2024-01-31',
     ...overrides,
   };
 }

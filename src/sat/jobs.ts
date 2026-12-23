@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DownloadPhase } from "./parse.js";
+import { buildRequestKey } from "./artifacts.js";
 
 /**
  * In-memory download job registry (T2).
@@ -112,6 +113,12 @@ export interface DownloadRunRecord {
   finishedAt: string | null;
   itemCount: number;
   error: string | null;
+  /**
+   * Clave determinística del request (rfc + periodo). Identifica en el índice
+   * local (`CfdiIndexEntry.requestKey`) las facturas descargadas en ESTA
+   * corrida, para el filtro "nuevas" de la notificación (issue #261).
+   */
+  requestKey: string;
 }
 
 export interface DownloadStatus {
@@ -134,6 +141,7 @@ function toRunRecord(job: DownloadJob): DownloadRunRecord {
     finishedAt: job.finishedAt ?? null,
     itemCount: job.itemCount ?? job.result?.cfdiCount ?? 0,
     error: job.error ?? null,
+    requestKey: buildRequestKey(job.rfc, job.desde, job.hasta),
   };
 }
 

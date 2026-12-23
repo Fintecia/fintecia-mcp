@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View, Pressable, ActivityIndicator } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Text } from '@/components/ui/text';
@@ -51,6 +51,14 @@ export default function FacturasScreen() {
   const router = useRouter();
   const { status: downloadStatus, refresh: refreshDownload } = useAutoDownload();
 
+  // Link "nuevas" desde la notificación de descarga (issue #261): llega con
+  // `?nuevas=<requestKey>` y filtra SOLO las facturas de esa corrida. Estado
+  // local (no chip persistente): el usuario puede volver a "Todas".
+  const { nuevas } = useLocalSearchParams<{ nuevas?: string }>();
+  const [newRequestKey, setNewRequestKey] = useState<string | null>(
+    typeof nuevas === 'string' && nuevas.trim() !== '' ? nuevas : null,
+  );
+
   const list = useListQuery<CfdiEntry, FacturaDirection>(
     {
       mode: 'client',
@@ -66,7 +74,9 @@ export default function FacturasScreen() {
         return data.cfdis ?? [];
       },
       matches: (item, query, direction) =>
-        matchesQuery(item, query) && matchesFacturaDirection(item, direction),
+        matchesQuery(item, query) &&
+        matchesFacturaDirection(item, direction) &&
+        (newRequestKey === null || item.requestKey === newRequestKey),
     },
     'todas',
     { pageSize: PAGE_SIZE, key: rfc },
@@ -134,17 +144,32 @@ export default function FacturasScreen() {
           <Text variant="small" className="mb-4 rounded-lg bg-secondary p-3 text-foreground">{downloadBanner}</Text>
         ) : null}
 
+        {newRequestKey ? (
+          <Pressable
+            onPress={() => setNewRequestKey(null)}
+            className="mb-4 flex-row items-center justify-between gap-3 rounded-lg bg-secondary p-3"
+            accessibilityRole="button"
+          >
+            <Text variant="small" className="flex-1 text-foreground">
+              Mostrando solo las facturas de la última descarga.
+            </Text>
+            <Text variant="small" className="font-semibold text-primary">Ver todas</Text>
+          </Pressable>
+        ) : null}
+
         {list.loading ? (
           <ActivityIndicator size="large" color="#0B57D0" className="mt-8" />
         ) : list.items.length === 0 ? (
           <Text variant="muted" className="mt-8 text-center text-sm">
-            {list.query
-              ? 'Sin resultados para tu búsqueda.'
-              : list.filter === 'pendientes'
-                ? 'No hay facturas PPD pendientes de pago.'
-                : downloadRunning
-                  ? 'Todavía no hay CFDI. La descarga está en curso.'
-                  : 'No hay facturas descargadas.'}
+            {newRequestKey
+              ? 'No hay facturas nuevas en la última descarga.'
+              : list.query
+                ? 'Sin resultados para tu búsqueda.'
+                : list.filter === 'pendientes'
+                  ? 'No hay facturas PPD pendientes de pago.'
+                  : downloadRunning
+                    ? 'Todavía no hay CFDI. La descarga está en curso.'
+                    : 'No hay facturas descargadas.'}
           </Text>
         ) : (
           <View className="gap-3">

@@ -29,6 +29,8 @@ export interface DownloadRunRecord {
   finishedAt: string | null;
   itemCount: number;
   error: string | null;
+  /** Clave del request (rfc + periodo): identifica las facturas de esta corrida. */
+  requestKey: string;
 }
 
 export interface DownloadStatus {
@@ -43,6 +45,8 @@ export interface DownloadNotice {
   status: DownloadRunStatus;
   itemCount: number;
   rfc: string;
+  /** Clave del request de la corrida terminada, para el link "nuevas" (#261). */
+  requestKey: string;
 }
 
 export interface AutoDownloadState {
@@ -133,6 +137,7 @@ export function useAutoDownload(): AutoDownloadState {
             status: st.lastRun.status,
             itemCount: st.lastRun.itemCount,
             rfc: st.lastRun.rfc,
+            requestKey: st.lastRun.requestKey,
           });
         }
         setRunning(false);
