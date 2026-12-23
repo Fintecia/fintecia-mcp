@@ -80,6 +80,42 @@ export default function NotificacionesScreen() {
                   </Text>
                 ) : null}
               </View>
+
+              {/* Estado de la descarga (issue #257): en curso / última corrida. */}
+              {data?.downloadStatus ? (
+                <View className="rounded-xl border border-border bg-card p-4">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-sm font-semibold text-foreground">Última descarga</Text>
+                    {data.downloadStatus.state === 'running' ? (
+                      <Badge variant="outline" textClassName="text-xs">
+                        {data.downloadStatus.runningPhase === 'upload' ? 'Procesando' : 'Descargando'}
+                      </Badge>
+                    ) : null}
+                  </View>
+                  {data.downloadStatus.state === 'running' ? (
+                    <Text variant="muted" className="mt-1 text-xs">
+                      {data.downloadStatus.runningPhase === 'upload'
+                        ? 'Se está procesando una descarga…'
+                        : 'Se está corriendo una descarga…'}
+                    </Text>
+                  ) : data.downloadStatus.lastRun ? (
+                    data.downloadStatus.lastRun.status === 'completed' ? (
+                      <Text variant="muted" className="mt-1 text-xs">
+                        Se descargaron {data.downloadStatus.lastRun.itemCount} facturas ·{' '}
+                        {new Date(data.downloadStatus.lastRun.finishedAt ?? '').toLocaleString('es-MX')}
+                      </Text>
+                    ) : (
+                      <Text variant="muted" className="mt-1 text-xs">
+                        La última descarga falló{data.downloadStatus.lastRun.error ? `: ${data.downloadStatus.lastRun.error}` : '.'}
+                      </Text>
+                    )
+                  ) : (
+                    <Text variant="muted" className="mt-1 text-xs">
+                      Todavía no hay descargas en esta máquina.
+                    </Text>
+                  )}
+                </View>
+              ) : null}
             </View>
 
             <Pressable

@@ -19,6 +19,7 @@ function recordingJobStore(): { store: JobStore; created: NewJobInput[] } {
     get: () => undefined,
     update: () => undefined,
     lastCompleted: () => undefined,
+    recent: () => [],
   };
   return { store, created };
 }

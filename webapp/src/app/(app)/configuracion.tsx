@@ -9,8 +9,9 @@ import { Button } from '@/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useProfile } from '@/lib/profile';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
-import { useAutoDownload } from '@/lib/autoDownload';
+import { useAutoDownload, type DownloadRunStatus } from '@/lib/autoDownload';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { Badge } from '@/components/ui/badge';
 
 /**
  * Configuración del taxpayer activo (S1/S3) — edita razón social, C.P. y
@@ -23,7 +24,18 @@ export default function ConfiguracionScreen() {
   const { effectiveRfc: rfcResolved } = useTaxpayer();
   const { catalogos } = useCatalogos();
   const { profile } = useProfile(rfcResolved);
-  const { settings: autoDownload, saveEnabled, saveFrequency, saving: savingAutoDownload } = useAutoDownload();
+  const {
+    settings: autoDownload,
+    saveEnabled,
+    saveFrequency,
+    saving: savingAutoDownload,
+    status: downloadStatus,
+    running: downloadRunning,
+    error: autoDownloadError,
+    notice: downloadNotice,
+    runNow,
+    dismissNotice,
+  } = useAutoDownload();
   const autoDownloadEnabled = rfcResolved !== '' && autoDownload.enabledRfcs.includes(rfcResolved);
 
   const [rfc, setRfc] = useState(rfcResolved);
@@ -174,6 +186,60 @@ export default function ConfiguracionScreen() {
               />
             </View>
           ) : null}
+
+          {/* Descarga inmediata (issue #257): dispara una corrida y avisa al terminar. */}
+          <Button
+            onPress={() => runNow(rfcResolved)}
+            loading={downloadRunning}
+            disabled={rfcResolved === ''}
+          >
+            Descargar ahora
+          </Button>
+
+          {autoDownloadError ? (
+            <Text variant="small" className="rounded-lg bg-destructive/10 p-3 text-destructive">
+              {autoDownloadError}
+            </Text>
+          ) : null}
+
+          {downloadNotice ? (
+            <View className="flex-row items-center justify-between gap-3 rounded-lg bg-secondary p-3">
+              <Text variant="small" className="flex-1 text-foreground">
+                {downloadNotice.status === 'completed'
+                  ? `Se descargaron ${downloadNotice.itemCount} facturas ✓`
+                  : 'La descarga falló. Revisá el historial.'}
+              </Text>
+              <Pressable onPress={dismissNotice} accessibilityRole="button">
+                <Text variant="small" className="text-muted-foreground">Descartar</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {downloadStatus && downloadStatus.history.length > 0 ? (
+            <View>
+              <Text className="mb-1.5 text-sm font-semibold text-foreground">Últimas descargas</Text>
+              {downloadStatus.history.map((run) => (
+                <View
+                  key={run.jobId}
+                  className="mb-2 flex-row items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
+                >
+                  <Text variant="muted" className="text-xs">
+                    {run.finishedAt
+                      ? new Date(run.finishedAt).toLocaleString('es-MX')
+                      : 'En curso…'}
+                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-xs font-semibold text-foreground">
+                      {run.itemCount} facturas
+                    </Text>
+                    <Badge variant={runBadgeVariant(run.status)} textClassName="text-xs">
+                      {runStatusLabel(run.status)}
+                    </Badge>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </View>
 
         {/* Accesos secundarios */}
@@ -196,4 +262,28 @@ function NavRow({ label, onPress }: { label: string; onPress: () => void }) {
       <Text className="text-sm font-semibold text-foreground">{label} →</Text>
     </Pressable>
   );
+}
+
+function runStatusLabel(status: DownloadRunStatus): string {
+  switch (status) {
+    case 'completed':
+      return 'Completada';
+    case 'failed':
+      return 'Falló';
+    case 'running':
+      return 'En curso';
+  }
+}
+
+function runBadgeVariant(status: DownloadRunStatus): 'default' | 'secondary' | 'outline' | 'destructive' {
+  switch (status) {
+    case 'completed':
+      return 'secondary';
+    case 'failed':
+      return 'destructive';
+    case 'running':
+      return 'outline';
+    default:
+      return 'outline';
+  }
 }

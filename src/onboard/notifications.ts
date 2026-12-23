@@ -3,6 +3,7 @@ import { extractValidTo } from "../fiel/fiel.js";
 import { listDownloadedZips } from "../fin/cfdiIndex.js";
 import type { FielStore } from "../fiel/store.js";
 import type { AutoDownloadSettings } from "../config.js";
+import type { DownloadStatus } from "../sat/jobs.js";
 
 /**
  * Notificaciones de la webapp (S7): expiración de e-firma/CSD (fecha `validTo`
@@ -27,6 +28,8 @@ export interface NotificationsResult {
   credenciales: CredentialNotification[];
   autoDownload: AutoDownloadSettings;
   lastSyncAt: string | null;
+  /** Estado/historial de descargas (issue #257). Null si no hay controlador. */
+  downloadStatus: DownloadStatus | null;
 }
 
 export interface NotificationsDeps {
@@ -34,6 +37,8 @@ export interface NotificationsDeps {
   autoDownload: AutoDownloadSettings;
   downloadsDir: string;
   now?: () => Date;
+  /** Estado/historial de descargas (inyectado por el server). */
+  downloadStatus?: DownloadStatus | null;
 }
 
 function classify(validTo: string | null, now: Date): Pick<CredentialNotification, "expired" | "expiringSoon"> {
@@ -80,5 +85,6 @@ export async function buildNotifications(deps: NotificationsDeps): Promise<Notif
     credenciales,
     autoDownload: deps.autoDownload,
     lastSyncAt: await lastDownloadAt(deps.downloadsDir),
+    downloadStatus: deps.downloadStatus ?? null,
   };
 }
