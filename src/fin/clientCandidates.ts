@@ -37,3 +37,18 @@ export function deriveClientCandidates(
     .map(([rfc, nombre]) => ({ rfc, nombre }))
     .sort((a, b) => a.rfc.localeCompare(b.rfc));
 }
+
+/**
+ * Filtra candidatos cuyo RFC (normalizado upper) esté en `excludeRfcs`.
+ * Combina los dos motivos de exclusión del endpoint `/api/candidates`:
+ * clientes YA registrados (dedupe, W3) y RFCs ignorados (dismiss, W4).
+ */
+export function filterCandidates(
+  candidates: ClientCandidate[],
+  excludeRfcs: Set<string>,
+): ClientCandidate[] {
+  const exclude = new Set(
+    [...excludeRfcs].map((r) => r.trim().toUpperCase()).filter((r) => r !== ""),
+  );
+  return candidates.filter((c) => !exclude.has(c.rfc.trim().toUpperCase()));
+}

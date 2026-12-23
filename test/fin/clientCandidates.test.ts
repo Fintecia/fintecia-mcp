@@ -1,4 +1,4 @@
-import { deriveClientCandidates } from "../../src/fin/clientCandidates.js";
+import { deriveClientCandidates, filterCandidates } from "../../src/fin/clientCandidates.js";
 import type { CfdiIndexEntry } from "../../src/fin/cfdiIndex.js";
 
 function entry(overrides: Partial<CfdiIndexEntry>): CfdiIndexEntry {
@@ -61,5 +61,30 @@ describe("deriveClientCandidates", () => {
       entry({ receptorRfc: "AAA010101AAA" }),
     ]);
     expect(candidates.map((c) => c.rfc)).toEqual(["AAA010101AAA", "BBB010101BBB"]);
+  });
+});
+
+describe("filterCandidates", () => {
+  it("filtra por RFC normalizado upper (case-insensitive)", () => {
+    const candidates = [
+      { rfc: "AAA010101AAA", nombre: "Cliente A" },
+      { rfc: "BBB010101BBB", nombre: "Cliente B" },
+      { rfc: "CCC010101CCC", nombre: "Cliente C" },
+    ];
+    const result = filterCandidates(
+      candidates,
+      new Set(["aaa010101aaa", "CCC010101CCC"]),
+    );
+    expect(result).toEqual([{ rfc: "BBB010101BBB", nombre: "Cliente B" }]);
+  });
+
+  it("devuelve todos si el set de exclusión está vacío", () => {
+    const candidates = [{ rfc: "AAA010101AAA", nombre: "Cliente A" }];
+    expect(filterCandidates(candidates, new Set())).toEqual(candidates);
+  });
+
+  it("devuelve vacío si todos están excluidos", () => {
+    const candidates = [{ rfc: "AAA010101AAA", nombre: "Cliente A" }];
+    expect(filterCandidates(candidates, new Set(["AAA010101AAA"]))).toEqual([]);
   });
 });

@@ -20,7 +20,7 @@ import {
 } from "../fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
-import { deriveClientCandidates } from "../fin/clientCandidates.js";
+import { deriveClientCandidates, filterCandidates } from "../fin/clientCandidates.js";
 import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "../config.js";
 import type { AutoDownloadController } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
@@ -31,6 +31,7 @@ import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
+import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "../fin/ignoredCandidates.js";
 import { driftExceeds } from "../fin/autoEmit.js";
 import { FileFolioStore } from "../fin/folioStore.js";
 import { resolveVersion } from "../version.js";
@@ -691,12 +692,14 @@ export async function startOnboardServer(
   recurringStore?: RecurringStore,
   /** Puerto de escucha; default `readWebappPort()`. `0` = efímero (tests). */
   port?: number,
+  ignoredCandidatesStore?: IgnoredCandidatesStore,
 ): Promise<{ server: Server; url: string }> {
   // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
   // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
   await session.load(keychain);
 
   const recurring = recurringStore ?? new FileRecurringStore();
+  const ignoredCandidates = ignoredCandidatesStore ?? new FileIgnoredCandidatesStore();
   const folioStore = new FileFolioStore();
 
   return new Promise((resolve) => {
@@ -1225,20 +1228,68 @@ export async function startOnboardServer(
           return;
         }
 
-        // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+        // Candidatos a clientes desde los CFDI emitidos locales, deduplicados
+        // contra los clientes YA registrados (backend) y los RFCs ignorados.
+        // El front manda `{ taxpayerRfc }`; sin RFC solo se filtra por ignored.
         if (req.method === "POST" && req.url === "/api/candidates") {
-          if (!session.idToken) {
-            send(401, { ok: false, error: "inicia sesión primero (Google)" });
-            return;
-          }
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
           try {
+            const body = JSON.parse(await readBody(req)) as { taxpayerRfc?: string };
+            const taxpayerRfc =
+              typeof body.taxpayerRfc === "string" ? body.taxpayerRfc.trim() : "";
+
             const index = new CfdiIndexStore({
               downloadsDir: defaultDownloadsDir(),
               indexFile: defaultIndexFile(),
               cifrado,
             });
             const entries = await index.entries();
-            send(200, { candidates: deriveClientCandidates(entries) });
+            const candidates = deriveClientCandidates(entries);
+
+            // RFCs a excluir: los ya registrados (dedupe W3) + los ignorados (W4).
+            const excludeRfcs = new Set<string>(await ignoredCandidates.list());
+            if (taxpayerRfc) {
+              const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/clients`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ taxpayerRfc, action: "list" }),
+              });
+              const registered = (await upstream.json()) as unknown;
+              if (Array.isArray(registered)) {
+                for (const c of registered) {
+                  if (c && typeof (c as { rfc?: unknown }).rfc === "string") {
+                    excludeRfcs.add((c as { rfc: string }).rfc.trim().toUpperCase());
+                  }
+                }
+              }
+            }
+
+            send(200, { candidates: filterCandidates(candidates, excludeRfcs) });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Dismiss de un candidato ("Ignorar"): lo marca LOCALMENTE para que
+        // `/api/candidates` no lo vuelva a sugerir (issue #256 W4).
+        if (req.method === "POST" && req.url === "/api/candidates/ignore") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { rfc } = JSON.parse(await readBody(req)) as { rfc?: string };
+            if (typeof rfc !== "string" || rfc.trim() === "") {
+              send(400, { ok: false, error: "rfc requerido" });
+              return;
+            }
+            await ignoredCandidates.add(rfc);
+            send(200, { ok: true });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }

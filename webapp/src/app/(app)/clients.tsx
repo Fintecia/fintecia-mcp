@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchApi } from '@/lib/api';
-import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { View, ScrollView, ActivityIndicator, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
 import { Combobox } from '@/components/ui/combobox';
@@ -78,6 +78,18 @@ export default function ClientsScreen() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // W1: nombre del candidato recién precargado (mientras no sea null, el form
+  // queda resaltado + muestra "Cliente precargado" y se limpia a los ~1.5s).
+  const [precargado, setPrecargado] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+
+  // Limpia el timer de resaltado al desmontar (evita setState sobre unmount).
+  useEffect(() => {
+    return () => {
+      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    };
+  }, []);
 
   // Candidatos a clientes desde los CFDI emitidos locales (independiente del listado).
   useEffect(() => {
@@ -87,7 +99,7 @@ export default function ClientsScreen() {
         const res = await fetchApi('/api/candidates', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ taxpayerRfc: rfc }),
         });
         const data = await res.json();
         if (!cancelled) setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
@@ -98,7 +110,7 @@ export default function ClientsScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [rfc]);
 
   const save = async () => {
     const rfcNorm = form.rfc.trim().toUpperCase();
@@ -192,7 +204,26 @@ export default function ClientsScreen() {
 
   const addCandidate = (c: Candidate) => {
     setForm({ ...EMPTY_FORM, rfc: c.rfc, razonSocial: c.nombre ?? '' });
+    setEditingId(null);
     setShowForm(true);
+    // W1: hace visible que el form se abrió Y se pobló (scroll arriba + resaltado).
+    setPrecargado(c.nombre ?? c.rfc);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setPrecargado(null), 1500);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const ignoreCandidate = async (c: Candidate) => {
+    try {
+      await fetchApi('/api/candidates/ignore', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rfc: c.rfc }),
+      });
+      setCandidates((prev) => prev.filter((x) => x.rfc !== c.rfc));
+    } catch {
+      // el dismiss es best-effort; si falla, el candidato reaparece en el próximo fetch
+    }
   };
 
   const field = (key: keyof typeof form, placeholder: string) => (
@@ -206,7 +237,7 @@ export default function ClientsScreen() {
   );
 
   return (
-    <ScrollView className="flex-1 bg-background">
+    <ScrollView ref={scrollRef} className="flex-1 bg-background">
       <Header>
         <HeaderLeft>
           <HeaderBackButton onPress={() => (router.canGoBack() ? router.back() : router.replace("/facturacion"))} />
@@ -232,7 +263,14 @@ export default function ClientsScreen() {
         </View>
 
         {showForm ? (
-          <View className="relative z-10 mb-6 gap-3 rounded-2xl border border-border bg-card p-5">
+          <View
+            className={`relative z-10 mb-6 gap-3 rounded-2xl border bg-card p-5 ${precargado ? 'border-primary' : 'border-border'}`}
+          >
+            {precargado ? (
+              <Text className="text-xs font-semibold text-primary">
+                Cliente precargado: {precargado}
+              </Text>
+            ) : null}
             <Text className="text-sm font-bold text-foreground">{editingId ? 'Editar cliente' : 'Nuevo cliente'}</Text>
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
@@ -285,9 +323,14 @@ export default function ClientsScreen() {
                     </Text>
                     <Text variant="muted" className="text-xs">{c.rfc}</Text>
                   </View>
-                  <Button size="sm" variant="outline" textClassName="text-xs font-semibold" onPress={() => addCandidate(c)}>
-                    Agregar
-                  </Button>
+                  <View className="flex-row gap-2">
+                    <Button size="sm" variant="ghost" textClassName="text-xs font-semibold text-muted" onPress={() => ignoreCandidate(c)}>
+                      Ignorar
+                    </Button>
+                    <Button size="sm" variant="outline" textClassName="text-xs font-semibold" onPress={() => addCandidate(c)}>
+                      Agregar
+                    </Button>
+                  </View>
                 </View>
               ))}
             </View>
