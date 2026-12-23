@@ -13,6 +13,7 @@ function entry(overrides: Partial<CfdiIndexEntry>): CfdiIndexEntry {
     fecha: "2026-01-01",
     total: 100,
     tipoDeComprobante: "I",
+    metodoPago: null,
     tipo: "emitidos",
     requestKey: "k",
     zipFile: "z",

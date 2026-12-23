@@ -63,6 +63,36 @@ import { saveFielPassword } from "../sat/keychainFielProvider.js";
  *      the SessionStore. The password / tokens never leave the process.
  */
 
+/**
+ * Paginación de los listados HTML del onboarding (server-rendered, #259).
+ * Lógica pura y testeable: el tamaño de página y el cálculo de "Mostrar más"
+ * viven acá para que la UI (que inyecta `LIST_PAGE_SIZE` en el script del
+ * navegador) y los tests compartan la misma fuente de verdad.
+ */
+export const LIST_PAGE_SIZE = 5;
+
+/** Cantidad de items visibles tras revelar una página más, sin pasarse del total. */
+export function nextVisibleCount(
+  current: number,
+  total: number,
+  pageSize: number = LIST_PAGE_SIZE,
+): number {
+  const clamped = Math.max(0, current);
+  const page = Math.max(1, Math.trunc(pageSize));
+  if (clamped >= total) return total;
+  return Math.min(clamped + page, total);
+}
+
+/** ¿Quedan items por revelar? */
+export function hasMore(total: number, visible: number): boolean {
+  return visible < total;
+}
+
+/** Corta `items` al límite visible (no muta el arreglo original). */
+export function sliceToLimit<T>(items: T[], limit: number): T[] {
+  return items.slice(0, limit);
+}
+
 function html(config: Record<string, string>, localAuthUrl: string | null): string {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -262,6 +292,18 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   </div>
 </div>
 
+<div id="inputModal" class="modal-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="inputModalTitle">
+  <div class="modal-card">
+    <h1 id="inputModalTitle"></h1>
+    <p class="subtitle" id="inputModalSubtitle"></p>
+    <label id="inputModalLabel" for="inputModalInput"></label>
+    <input id="inputModalInput" type="text" autocomplete="off">
+    <button id="inputModalConfirm" class="btn btn-primary" style="margin-top:16px">Confirmar</button>
+    <button id="inputModalCancel" class="btn" style="margin-top:12px">Cancelar</button>
+    <div id="inputModalOut" class="status"></div>
+  </div>
+</div>
+
 <script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-auth-compat.js"></script>
 <script>
@@ -271,6 +313,55 @@ const auth = firebase.auth();
 
 const $ = (id) => document.getElementById(id);
 const status = (el, text, kind) => { el.textContent = text; el.className = "status show " + kind; };
+
+// Paginación de listados (regla 6): límite + "Mostrar más", sin crecer sin
+// control. LIST_PAGE_SIZE se exporta de este mismo módulo (fuente única,
+// compartida con los tests de test/onboard/pagination.test.ts).
+const LIST_PAGE_SIZE = ${LIST_PAGE_SIZE};
+function appendShowMore(container, visible, total, reveal) {
+  if (visible >= total) return;
+  const more = document.createElement("button");
+  more.className = "btn";
+  more.style.marginTop = "8px";
+  more.textContent = "Mostrar más (" + (total - visible) + " restantes)";
+  more.addEventListener("click", () => reveal());
+  container.appendChild(more);
+}
+
+// Input inline (reemplaza window.prompt) — affordance + a11y (reglas 3,5,7).
+let inputModalSubmit = null; // (value) => void | Promise<void>
+function openInputModal(opts) {
+  $("inputModalTitle").textContent = opts.title;
+  $("inputModalSubtitle").textContent = opts.subtitle || "";
+  $("inputModalLabel").textContent = opts.label;
+  const inp = $("inputModalInput");
+  inp.type = opts.type || "text";
+  inp.value = opts.value !== undefined ? opts.value : "";
+  inp.placeholder = opts.placeholder || "";
+  if (opts.inputMode) inp.setAttribute("inputmode", opts.inputMode);
+  else inp.removeAttribute("inputmode");
+  if (opts.step) inp.setAttribute("step", opts.step);
+  else inp.removeAttribute("step");
+  const out = $("inputModalOut");
+  out.textContent = "";
+  out.className = "status";
+  inputModalSubmit = opts.onSubmit;
+  $("inputModal").style.display = "flex";
+  inp.focus();
+}
+function closeInputModal() {
+  $("inputModal").style.display = "none";
+  inputModalSubmit = null;
+}
+$("inputModalCancel").addEventListener("click", closeInputModal);
+$("inputModalConfirm").addEventListener("click", async () => {
+  if (!inputModalSubmit) return;
+  await inputModalSubmit($("inputModalInput").value);
+});
+$("inputModalInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("inputModalConfirm").click(); }
+  else if (e.key === "Escape") { e.preventDefault(); closeInputModal(); }
+});
 
 $("signin").addEventListener("click", async () => {
   status($("authStatus"), "Iniciando sesión…", "info");
@@ -373,49 +464,69 @@ async function refreshList() {
 
 function renderList(efirmas) {
   const el = $("efirmaList");
-  el.innerHTML = "";
-  for (const e of efirmas) {
-    const item = document.createElement("div");
-    item.className = "efirma-item";
-    const rfc = document.createElement("div");
-    rfc.className = "efirma-rfc";
-    rfc.textContent = e.rfc;
-    const st = document.createElement("div");
-    st.className = "efirma-status " + (e.hasPassword ? "ok" : "warn");
-    st.textContent = e.hasPassword ? "✓ lista para usar" : "⚠ falta la contraseña";
-    item.appendChild(rfc);
-    item.appendChild(st);
-    if (!e.hasPassword) {
-      const btn = document.createElement("button");
-      btn.className = "btn";
-      btn.textContent = "Re-ingresar contraseña";
-      btn.addEventListener("click", () => relink(e.rfc));
-      item.appendChild(btn);
+  let visible = LIST_PAGE_SIZE;
+  const draw = () => {
+    el.innerHTML = "";
+    for (const e of efirmas.slice(0, visible)) {
+      const item = document.createElement("div");
+      item.className = "efirma-item";
+      const rfc = document.createElement("div");
+      rfc.className = "efirma-rfc";
+      rfc.textContent = e.rfc;
+      const st = document.createElement("div");
+      st.className = "efirma-status " + (e.hasPassword ? "ok" : "warn");
+      st.textContent = e.hasPassword ? "✓ lista para usar" : "⚠ falta la contraseña";
+      item.appendChild(rfc);
+      item.appendChild(st);
+      if (!e.hasPassword) {
+        const btn = document.createElement("button");
+        btn.className = "btn";
+        btn.textContent = "Re-ingresar contraseña";
+        btn.addEventListener("click", () => relink(e.rfc));
+        item.appendChild(btn);
+      }
+      el.appendChild(item);
     }
-    el.appendChild(item);
-  }
+    appendShowMore(el, visible, efirmas.length, () => {
+      visible = Math.min(visible + LIST_PAGE_SIZE, efirmas.length);
+      draw();
+    });
+  };
+  draw();
 }
 
 $("addFirma").addEventListener("click", () => showScreen("screenAdd"));
 $("backToList").addEventListener("click", () => refreshList());
 
 async function relink(rfc) {
-  const password = prompt("Contraseña de la llave para " + rfc + ":");
-  if (!password) return;
-  const res = await fetch("/refiel", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ rfc, password }),
+  openInputModal({
+    title: "Re-ingresar contraseña",
+    subtitle: "Contraseña de la llave para " + rfc,
+    label: "Contraseña de la llave",
+    type: "password",
+    placeholder: "••••••••",
+    onSubmit: async (password) => {
+      if (!password) {
+        status($("inputModalOut"), "Ingresá la contraseña.", "err");
+        return;
+      }
+      const res = await fetch("/refiel", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rfc, password }),
+      });
+      const body = await res.json();
+      if (body.ok && body.passwordPersisted !== false) {
+        closeInputModal();
+        status($("listOut"), "Contraseña guardada para " + rfc + ".", "ok");
+        await refreshList();
+      } else if (body.ok) {
+        status($("inputModalOut"), "Contraseña válida pero NO pude guardarla en el keyring: " + (body.keychainError || "keyring no disponible"), "err");
+      } else {
+        status($("inputModalOut"), "No se pudo: " + (body.error || "error"), "err");
+      }
+    },
   });
-  const body = await res.json();
-  if (body.ok && body.passwordPersisted !== false) {
-    status($("listOut"), "Contraseña guardada para " + rfc + ".", "ok");
-    await refreshList();
-  } else if (body.ok) {
-    status($("listOut"), "Contraseña válida pero NO pude guardarla en el keyring: " + (body.keychainError || "keyring no disponible"), "err");
-  } else {
-    status($("listOut"), "No se pudo: " + (body.error || "error"), "err");
-  }
 }
 $("openRecurring").addEventListener("click", () => refreshRecurring());
 $("backToEfirmas").addEventListener("click", () => refreshList());
@@ -438,78 +549,87 @@ async function refreshRecurring() {
 
 function renderRecurring(invoices, rfc, confirmed) {
   const el = $("recurringList");
-  el.innerHTML = "";
   const byRfc = new Map((confirmed || []).map((c) => [c.receptorRfc, c]));
   const items = [...invoices];
   for (const c of (confirmed || [])) {
     if (!items.some((i) => i.counterpartyRfc === c.receptorRfc)) items.push(c);
   }
   if (items.length === 0) {
+    el.innerHTML = "";
     status($("recurringOut"), "No se detectaron facturas recurrentes todavía.", "info");
     return;
   }
-  for (const inv of items) {
-    const rec = byRfc.get(inv.counterpartyRfc) || byRfc.get(inv.receptorRfc);
-    const item = document.createElement("div");
-    item.className = "efirma-item";
-    const name = document.createElement("div");
-    name.className = "efirma-rfc";
-    const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc || inv.receptorRfc;
-    const amount = rec ? rec.averageAmount : inv.averageAmount;
-    const interval = rec ? rec.intervalDays : inv.intervalDays;
-    name.textContent = receptor + " · $" + amount + " · cada ~" + interval + " días";
-    item.appendChild(name);
+  let visible = LIST_PAGE_SIZE;
+  const draw = () => {
+    el.innerHTML = "";
+    for (const inv of items.slice(0, visible)) {
+      const rec = byRfc.get(inv.counterpartyRfc) || byRfc.get(inv.receptorRfc);
+      const item = document.createElement("div");
+      item.className = "efirma-item";
+      const name = document.createElement("div");
+      name.className = "efirma-rfc";
+      const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc || inv.receptorRfc;
+      const amount = rec ? rec.averageAmount : inv.averageAmount;
+      const interval = rec ? rec.intervalDays : inv.intervalDays;
+      name.textContent = receptor + " · $" + amount + " · cada ~" + interval + " días";
+      item.appendChild(name);
 
-    if (rec) {
-      // Confirmada: historial + toggle autoEmit + resolución de drift.
-      if (rec.lastEmittedDate) {
-        const last = document.createElement("div");
-        last.className = "efirma-status ok";
-        last.textContent = "última emisión: " + rec.lastEmittedDate;
-        item.appendChild(last);
-      }
-      const label = document.createElement("label");
-      label.className = "autoemit-toggle";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = rec.autoEmit === true;
-      cb.addEventListener("change", () => toggleAutoEmit(rec.receptorRfc, cb.checked));
-      const span = document.createElement("span");
-      span.textContent = "Auto-emitir al vencer";
-      label.appendChild(cb);
-      label.appendChild(span);
-      item.appendChild(label);
+      if (rec) {
+        // Confirmada: historial + toggle autoEmit + resolución de drift.
+        if (rec.lastEmittedDate) {
+          const last = document.createElement("div");
+          last.className = "efirma-status ok";
+          last.textContent = "última emisión: " + rec.lastEmittedDate;
+          item.appendChild(last);
+        }
+        const label = document.createElement("label");
+        label.className = "autoemit-toggle";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = rec.autoEmit === true;
+        cb.addEventListener("change", () => toggleAutoEmit(rec.receptorRfc, cb.checked));
+        const span = document.createElement("span");
+        span.textContent = "Auto-emitir al vencer";
+        label.appendChild(cb);
+        label.appendChild(span);
+        item.appendChild(label);
 
-      if (rec.drift && !rec.lastEmittedDate) {
-        const warn = document.createElement("div");
-        warn.className = "efirma-status warn";
-        warn.textContent = "⚠ Monto fuera de rango — revisá o descartá.";
-        item.appendChild(warn);
-        const edit = document.createElement("button");
-        edit.className = "btn";
-        edit.textContent = "Editar monto";
-        edit.addEventListener("click", () => editAmount(rec));
-        item.appendChild(edit);
-        const discard = document.createElement("button");
-        discard.className = "btn";
-        discard.textContent = "Descartar";
-        discard.addEventListener("click", () => recurringAction("ignore", rec, rfc));
-        item.appendChild(discard);
+        if (rec.drift && !rec.lastEmittedDate) {
+          const warn = document.createElement("div");
+          warn.className = "efirma-status warn";
+          warn.textContent = "⚠ Monto fuera de rango — revisá o descartá.";
+          item.appendChild(warn);
+          const edit = document.createElement("button");
+          edit.className = "btn";
+          edit.textContent = "Editar monto";
+          edit.addEventListener("click", () => editAmount(rec));
+          item.appendChild(edit);
+          const discard = document.createElement("button");
+          discard.className = "btn";
+          discard.textContent = "Descartar";
+          discard.addEventListener("click", () => recurringAction("ignore", rec, rfc));
+          item.appendChild(discard);
+        }
+      } else {
+        const confirm = document.createElement("button");
+        confirm.className = "btn btn-primary";
+        confirm.textContent = "Confirmar";
+        confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
+        item.appendChild(confirm);
+        const ignore = document.createElement("button");
+        ignore.className = "btn";
+        ignore.textContent = "Ignorar";
+        ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
+        item.appendChild(ignore);
       }
-    } else {
-      const confirm = document.createElement("button");
-      confirm.className = "btn btn-primary";
-      confirm.textContent = "Confirmar";
-      confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
-      item.appendChild(confirm);
-      const ignore = document.createElement("button");
-      ignore.className = "btn";
-      ignore.textContent = "Ignorar";
-      ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
-      item.appendChild(ignore);
+      el.appendChild(item);
     }
-    el.appendChild(item);
-  }
+    appendShowMore(el, visible, items.length, () => {
+      visible = Math.min(visible + LIST_PAGE_SIZE, items.length);
+      draw();
+    });
+  };
+  draw();
   status($("recurringOut"), "", "info");
 }
 
@@ -525,17 +645,34 @@ function toggleAutoEmit(receptorRfc, autoEmit) {
 
 function editAmount(rec) {
   const receptor = (rec.prefill && rec.prefill.receptorNombre) || rec.receptorRfc;
-  const value = prompt("Nuevo monto promedio para " + receptor + ":", String(rec.averageAmount));
-  if (value === null) return;
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount <= 0) { status($("recurringOut"), "Monto inválido.", "err"); return; }
-  fetch("/api/recurring-action", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "edit", receptorRfc: rec.receptorRfc, averageAmount: amount }),
-  }).then((r) => r.json()).then((b) => {
-    if (b.ok) { status($("recurringOut"), "Monto actualizado.", "ok"); refreshRecurring(); }
-    else status($("recurringOut"), "No se pudo actualizar: " + (b.error || "error"), "err");
+  openInputModal({
+    title: "Editar monto",
+    subtitle: "Nuevo monto promedio para " + receptor,
+    label: "Monto promedio",
+    type: "number",
+    inputMode: "decimal",
+    step: "0.01",
+    value: String(rec.averageAmount ?? ""),
+    onSubmit: (value) => {
+      const amount = Number(value);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        status($("inputModalOut"), "Monto inválido.", "err");
+        return;
+      }
+      fetch("/api/recurring-action", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "edit", receptorRfc: rec.receptorRfc, averageAmount: amount }),
+      }).then((r) => r.json()).then((b) => {
+        if (b.ok) {
+          closeInputModal();
+          status($("recurringOut"), "Monto actualizado.", "ok");
+          refreshRecurring();
+        } else {
+          status($("inputModalOut"), "No se pudo actualizar: " + (b.error || "error"), "err");
+        }
+      });
+    },
   });
 }
 
@@ -585,29 +722,38 @@ async function refreshEmitidas() {
 
 function renderEmitidas(facturas) {
   const el = $("emitidasList");
-  el.innerHTML = "";
   if (facturas.length === 0) {
+    el.innerHTML = "";
     status($("emitidasOut"), "No hay facturas PPD emitidas todavía.", "info");
     return;
   }
-  for (const f of facturas) {
-    const item = document.createElement("div");
-    item.className = "efirma-item";
-    const name = document.createElement("div");
-    name.className = "efirma-rfc";
-    name.textContent = (f.receptorNombre || f.receptorRfc) + " · " + f.receptorRfc;
-    const detail = document.createElement("div");
-    detail.className = "efirma-status";
-    detail.textContent = "total $" + fmtMonto(f.total) + " · saldo $" + fmtMonto(f.saldoInsoluto);
-    const btn = document.createElement("button");
-    btn.className = "btn btn-primary";
-    btn.textContent = "Registrar pago";
-    btn.addEventListener("click", () => abrirPago(f));
-    item.appendChild(name);
-    item.appendChild(detail);
-    item.appendChild(btn);
-    el.appendChild(item);
-  }
+  let visible = LIST_PAGE_SIZE;
+  const draw = () => {
+    el.innerHTML = "";
+    for (const f of facturas.slice(0, visible)) {
+      const item = document.createElement("div");
+      item.className = "efirma-item";
+      const name = document.createElement("div");
+      name.className = "efirma-rfc";
+      name.textContent = (f.receptorNombre || f.receptorRfc) + " · " + f.receptorRfc;
+      const detail = document.createElement("div");
+      detail.className = "efirma-status";
+      detail.textContent = "total $" + fmtMonto(f.total) + " · saldo $" + fmtMonto(f.saldoInsoluto);
+      const btn = document.createElement("button");
+      btn.className = "btn btn-primary";
+      btn.textContent = "Registrar pago";
+      btn.addEventListener("click", () => abrirPago(f));
+      item.appendChild(name);
+      item.appendChild(detail);
+      item.appendChild(btn);
+      el.appendChild(item);
+    }
+    appendShowMore(el, visible, facturas.length, () => {
+      visible = Math.min(visible + LIST_PAGE_SIZE, facturas.length);
+      draw();
+    });
+  };
+  draw();
   status($("emitidasOut"), "", "info");
 }
 

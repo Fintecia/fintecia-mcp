@@ -9,7 +9,7 @@ import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { useListQuery } from '@/lib/list';
 import { fetchApi } from '@/lib/api';
 import { useAutoDownload } from '@/lib/autoDownload';
-import type { CfdiEntry } from '@/lib/cfdi';
+import { matchesFacturaDirection, type CfdiEntry, type FacturaDirection } from '@/lib/cfdi';
 import { formatMxn } from '@/lib/money';
 
 /**
@@ -18,8 +18,6 @@ import { formatMxn } from '@/lib/money';
  * índice se carga entero una vez y el search + chips + paginación corren en
  * memoria (el universo es chico y ya está local).
  */
-
-type Direction = 'todas' | 'recibidas' | 'emitidas';
 
 const PAGE_SIZE = 25;
 
@@ -40,7 +38,7 @@ export default function FacturasScreen() {
   const router = useRouter();
   const { status: downloadStatus, refresh: refreshDownload } = useAutoDownload();
 
-  const list = useListQuery<CfdiEntry, Direction>(
+  const list = useListQuery<CfdiEntry, FacturaDirection>(
     {
       mode: 'client',
       loadAll: async () => {
@@ -55,12 +53,7 @@ export default function FacturasScreen() {
         return data.cfdis ?? [];
       },
       matches: (item, query, direction) =>
-        matchesQuery(item, query) &&
-        (direction === 'todas'
-          ? true
-          : direction === 'emitidas'
-            ? item.tipo === 'emitidos'
-            : item.tipo !== 'emitidos'),
+        matchesQuery(item, query) && matchesFacturaDirection(item, direction),
     },
     'todas',
     { pageSize: PAGE_SIZE, key: rfc },
@@ -70,6 +63,7 @@ export default function FacturasScreen() {
     { value: 'todas' as const, label: 'Todas' },
     { value: 'recibidas' as const, label: 'Recibidas' },
     { value: 'emitidas' as const, label: 'Emitidas' },
+    { value: 'pendientes' as const, label: 'Pendientes de pago' },
   ];
 
   // Estado de la descarga (issue #257): banner de progreso + recarga de la
@@ -133,9 +127,11 @@ export default function FacturasScreen() {
           <Text variant="muted" className="mt-8 text-center text-sm">
             {list.query
               ? 'Sin resultados para tu búsqueda.'
-              : downloadRunning
-                ? 'Todavía no hay CFDI. La descarga está en curso.'
-                : 'No hay facturas descargadas.'}
+              : list.filter === 'pendientes'
+                ? 'No hay facturas PPD pendientes de pago.'
+                : downloadRunning
+                  ? 'Todavía no hay CFDI. La descarga está en curso.'
+                  : 'No hay facturas descargadas.'}
           </Text>
         ) : (
           <View className="gap-3">

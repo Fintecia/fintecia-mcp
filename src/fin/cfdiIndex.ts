@@ -42,6 +42,8 @@ export interface CfdiIndexEntry {
   fecha: string;
   total: number;
   tipoDeComprobante: string;
+  /** Método de pago (PUE/PPD) del comprobante; null para RECs y nómina. */
+  metodoPago: string | null;
   /** Procedencia: zip local + entry que guarda el XML crudo (para el detail). */
   tipo: string;
   requestKey: string;
@@ -79,6 +81,7 @@ export function toIndexEntry(cfdi: CfdiData, source: CfdiSource): CfdiIndexEntry
     fecha: cfdi.fecha,
     total: cfdi.total,
     tipoDeComprobante: cfdi.tipoDeComprobante,
+    metodoPago: cfdi.metodoPago,
     ...source,
   };
 }
