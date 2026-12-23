@@ -1,6 +1,7 @@
 import { ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useFinancials } from '@/lib/financials';
 import { formatMxn, moneyAmount } from '@/lib/money';
 import { useTaxpayer } from '@/lib/taxpayer-context';
@@ -47,9 +48,11 @@ export default function DashboardScreen() {
         <View className="mb-8 gap-3">
           <Text className="text-sm font-bold text-foreground">Tu panorama</Text>
           {finLoading ? (
-            <View className="flex-row flex-wrap gap-3">
+            <View className="-mx-1.5 flex-row flex-wrap">
               {[0, 1, 2, 3].map((i) => (
-                <View key={i} className="h-24 w-1/2 max-w-[calc(50%-6px)] flex-1 rounded-2xl border border-border bg-card" />
+                <View key={i} className="w-1/2 p-1.5">
+                  <Skeleton className="h-28 w-full rounded-2xl" />
+                </View>
               ))}
             </View>
           ) : (

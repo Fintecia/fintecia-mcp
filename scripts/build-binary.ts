@@ -37,18 +37,26 @@ if (failFastMissingSeed(process.env.FINTECIA_REQUIRE_SEED, seedExists)) {
   process.exit(1);
 }
 
-const targets: { target: "bun-linux-x64" | "bun-windows-x64"; outfile: string }[] = [
+const targets: { target: "bun-linux-x64" | "bun-windows-x64"; outfile: string; windows?: { hideConsole: boolean } }[] = [
   { target: "bun-linux-x64", outfile: join(root, "dist", "fintecia-mcp-linux-x64") },
-  { target: "bun-windows-x64", outfile: join(root, "dist", "fintecia-mcp-windows-x64.exe") },
+  {
+    target: "bun-windows-x64",
+    outfile: join(root, "dist", "fintecia-mcp-windows-x64.exe"),
+    // Sin ventana de consola al doble clic (issue #77/#87/#88): compila el .exe
+    // como subsistema GUI, así no aparece la ventana negra de cmd. Reemplaza al
+    // lanzador .vbs, que solo funcionaba si el usuario abría el .vbs (no el .exe).
+    windows: { hideConsole: true },
+  },
 ];
 
-for (const { target, outfile } of targets) {
+for (const { target, outfile, windows } of targets) {
   const result = await Bun.build({
     entrypoints: [join(root, "src", "index.ts")],
     compile: {
       target,
       outfile,
       ...(assets.length ? { assets } : {}),
+      ...(windows ? { windows } : {}),
     },
     define: {
       FINTECIA_BUILD_VERSION: JSON.stringify(pkg.version),
