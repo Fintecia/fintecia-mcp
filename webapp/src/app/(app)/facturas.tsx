@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View, Pressable, ActivityIndicator } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { usePeriod } from '@/lib/period-context';
+import { periodRange, inRange } from '@/lib/period';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
 import { Text } from '@/components/ui/text';
 import { ListToolbar } from '@/components/ListToolbar';
@@ -49,6 +51,8 @@ function matchesQuery(entry: CfdiEntry, query: string): boolean {
 export default function FacturasScreen() {
   const { effectiveRfc: rfc } = useTaxpayer();
   const router = useRouter();
+  const { periodKey } = usePeriod();
+  const range = periodRange(periodKey);
   const { status: downloadStatus, refresh: refreshDownload } = useAutoDownload();
 
   // Link "nuevas" desde la notificación de descarga (issue #261): llega con
@@ -76,7 +80,8 @@ export default function FacturasScreen() {
       matches: (item, query, direction) =>
         matchesQuery(item, query) &&
         matchesFacturaDirection(item, direction) &&
-        (newRequestKey === null || item.requestKey === newRequestKey),
+        (newRequestKey === null || item.requestKey === newRequestKey) &&
+        inRange(item.fecha, range),
     },
     'todas',
     { pageSize: PAGE_SIZE, key: rfc },

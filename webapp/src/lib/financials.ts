@@ -34,6 +34,10 @@ export interface Financials {
   cash?: { total?: Money };
   iva?: { acreditable?: Money; trasladadoPorPagar?: Money };
   health?: { score?: number; band?: string } | null;
+  /** Estado de resultados (NIF B-3), moneyizado profundo por el backend. */
+  incomeStatement?: Record<string, unknown>;
+  /** Balance general (NIF B-6), moneyizado profundo por el backend. */
+  balanceSheet?: Record<string, unknown>;
 }
 
 export interface FinancialsState {

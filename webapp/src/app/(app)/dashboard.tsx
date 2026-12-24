@@ -2,6 +2,7 @@ import { ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { FinancialStatements } from '@/components/FinancialStatements';
 import { useFinancials } from '@/lib/financials';
 import { formatMxn, moneyAmount } from '@/lib/money';
 import { useTaxpayer } from '@/lib/taxpayer-context';
@@ -98,6 +99,14 @@ export default function DashboardScreen() {
             </View>
           )}
         </View>
+
+        {/* Estados financieros completos (S4) */}
+        {!finLoading ? (
+          <FinancialStatements
+            incomeStatement={financials?.incomeStatement}
+            balanceSheet={financials?.balanceSheet}
+          />
+        ) : null}
       </View>
     </ScrollView>
   );

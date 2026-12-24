@@ -3,6 +3,8 @@ import { fetchApi } from '@/lib/api';
 import { View, ScrollView, ActivityIndicator, Modal, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTaxpayer } from '@/lib/taxpayer-context';
+import { usePeriod } from '@/lib/period-context';
+import { periodRange } from '@/lib/period';
 import { useProfile } from '@/lib/profile';
 import { useCatalogos, toComboboxOptions } from '@/lib/catalogos';
 import { Header, HeaderLeft, HeaderTitle, HeaderBackButton } from '@/components/ui/header';
@@ -73,6 +75,8 @@ export default function GastosScreen() {
   const router = useRouter();
   const { catalogos } = useCatalogos();
   const { profile } = useProfile(rfc);
+  const { periodKey } = usePeriod();
+  const range = periodRange(periodKey);
 
   const list = useListQuery<Gasto, EstadoFilter>(
     {
@@ -88,6 +92,8 @@ export default function GastosScreen() {
             page,
             pageSize,
             estadoFactura: filter === 'todas' ? undefined : filter,
+            from: range.from,
+            to: range.to,
           }),
         });
         const data = await res.json();
@@ -99,7 +105,7 @@ export default function GastosScreen() {
       },
     },
     'todas',
-    { pageSize: PAGE_SIZE, key: rfc },
+    { pageSize: PAGE_SIZE, key: `${rfc}:${periodKey}` },
   );
 
   const [form, setForm] = useState(EMPTY_FORM);
