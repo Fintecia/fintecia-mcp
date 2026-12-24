@@ -42,6 +42,7 @@ function PasswordField({ value, onChange, placeholder }: { value: string; onChan
 
 interface EfirmaItem {
   rfc: string;
+  tipo: 'fiel' | 'csd';
   razonSocial: string | null;
   validTo: string | null;
   hasPassword: boolean;
@@ -60,13 +61,14 @@ export default function IdentidadScreen() {
 
   // Re-ingreso de contraseña (cuando el keyring no la tiene).
   const [relinkRfc, setRelinkRfc] = useState<string | null>(null);
+  const [relinkTipo, setRelinkTipo] = useState<'fiel' | 'csd'>('fiel');
   const [relinkPassword, setRelinkPassword] = useState('');
   const [relinking, setRelinking] = useState(false);
   const [relinkError, setRelinkError] = useState<string | null>(null);
   const [relinkNotice, setRelinkNotice] = useState<string | null>(null);
 
   // Confirmación de borrado.
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ rfc: string; tipo: 'fiel' | 'csd' } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Alta de CSD (solo CSD — la e-firma se agrega en onboard).
@@ -148,7 +150,7 @@ export default function IdentidadScreen() {
       const res = await fetch('/refiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc: relinkRfc, password: relinkPassword }),
+        body: JSON.stringify({ rfc: relinkRfc, tipo: relinkTipo, password: relinkPassword }),
       });
       const body = (await res.json()) as { ok?: boolean; passwordPersisted?: boolean; keychainError?: string; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo guardar');
@@ -167,14 +169,14 @@ export default function IdentidadScreen() {
     }
   };
 
-  const removeEfirma = async (rfc: string) => {
+  const removeEfirma = async (rfc: string, tipo: 'fiel' | 'csd') => {
     setDeleting(true);
     setError(null);
     try {
       const res = await fetch('/fiel', {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc }),
+        body: JSON.stringify({ rfc, tipo }),
       });
       const body = (await res.json()) as { ok?: boolean; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo eliminar');
@@ -215,13 +217,15 @@ export default function IdentidadScreen() {
         ) : (
           <View className="gap-3">
             {efirmas.map((e) => (
-              <View key={e.rfc} className="rounded-2xl border border-border bg-card p-4">
+              <View key={`${e.rfc}:${e.tipo}`} className="rounded-2xl border border-border bg-card p-4">
                 <View className="flex-row items-start justify-between">
                   <View className="flex-1 pr-3">
                     <Text className="text-[15px] font-bold text-foreground">
                       {e.razonSocial ?? e.rfc}
                     </Text>
-                    <Text variant="muted" className="mt-0.5 text-xs">{e.rfc}</Text>
+                    <Text variant="muted" className="mt-0.5 text-xs">
+                      {e.rfc} · {e.tipo === 'csd' ? 'CSD' : 'e-firma'}
+                    </Text>
                     {e.validTo ? (
                       <Text variant="muted" className="mt-1 text-xs">
                         Vence: {new Date(e.validTo).toLocaleDateString('es-MX')}
@@ -233,19 +237,19 @@ export default function IdentidadScreen() {
                   </Text>
                 </View>
 
-                {!e.hasPassword && relinkRfc !== e.rfc && (
+                {!e.hasPassword && (relinkRfc !== e.rfc || relinkTipo !== e.tipo) && (
                   <Button
                     variant="outline"
                     size="sm"
                     className="mt-3"
                     textClassName="text-sm font-semibold"
-                    onPress={() => { setRelinkRfc(e.rfc); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
+                    onPress={() => { setRelinkRfc(e.rfc); setRelinkTipo(e.tipo); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
                   >
                     Re-ingresar contraseña
                   </Button>
                 )}
 
-                {!e.hasPassword && relinkRfc === e.rfc && (
+                {!e.hasPassword && relinkRfc === e.rfc && relinkTipo === e.tipo && (
                   <View className="mt-3 gap-2">
                     <PasswordField value={relinkPassword} onChange={setRelinkPassword} placeholder="Contraseña de la llave" />
                     <View className="flex-row gap-2">
@@ -261,10 +265,10 @@ export default function IdentidadScreen() {
                   </View>
                 )}
 
-                {deleteTarget === e.rfc ? (
+                {deleteTarget?.rfc === e.rfc && deleteTarget?.tipo === e.tipo ? (
                   <View className="mt-3 flex-row items-center gap-2">
-                    <Text variant="muted" className="flex-1 text-xs">¿Eliminar {e.rfc}?</Text>
-                    <Button size="sm" variant="destructive" loading={deleting} onPress={() => removeEfirma(e.rfc)} textClassName="text-xs font-semibold">
+                    <Text variant="muted" className="flex-1 text-xs">¿Eliminar {e.rfc} ({e.tipo === 'csd' ? 'CSD' : 'e-firma'})?</Text>
+                    <Button size="sm" variant="destructive" loading={deleting} onPress={() => removeEfirma(e.rfc, e.tipo)} textClassName="text-xs font-semibold">
                       Sí, eliminar
                     </Button>
                     <Button size="sm" variant="outline" onPress={() => setDeleteTarget(null)} textClassName="text-xs font-semibold">
@@ -272,7 +276,7 @@ export default function IdentidadScreen() {
                     </Button>
                   </View>
                 ) : (
-                  <Button size="sm" variant="ghost" className="mt-3" textClassName="text-xs font-semibold text-destructive" onPress={() => setDeleteTarget(e.rfc)}>
+                  <Button size="sm" variant="ghost" className="mt-3" textClassName="text-xs font-semibold text-destructive" onPress={() => setDeleteTarget({ rfc: e.rfc, tipo: e.tipo })}>
                     Eliminar
                   </Button>
                 )}

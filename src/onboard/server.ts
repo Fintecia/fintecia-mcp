@@ -901,17 +901,26 @@ export async function startOnboardServer(
             return;
           }
           const rfcs = await store.list();
-          const efirmas = await Promise.all(
-            rfcs.map(async (rfc) => {
-              const creds = await store.load(rfc, "fiel");
-              return {
+          const efirmas: Array<{
+            rfc: string;
+            tipo: CredencialTipo;
+            razonSocial: string | null;
+            validTo: string | null;
+            hasPassword: boolean;
+          }> = [];
+          for (const rfc of rfcs) {
+            for (const tipo of ["fiel", "csd"] as const) {
+              const creds = await store.load(rfc, tipo);
+              if (!creds) continue;
+              efirmas.push({
                 rfc,
-                razonSocial: creds ? extractRazonSocial(creds.certPem) : null,
-                validTo: creds ? extractValidTo(creds.certPem) : null,
-                hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
-              };
-            }),
-          );
+                tipo,
+                razonSocial: extractRazonSocial(creds.certPem),
+                validTo: extractValidTo(creds.certPem),
+                hasPassword: (await keychain.get(fielKeychainKey(rfc, tipo))) !== null,
+              });
+            }
+          }
           send(200, { efirmas });
           return;
         }
@@ -1051,23 +1060,25 @@ export async function startOnboardServer(
             return;
           }
           try {
-            const { rfc, password } = JSON.parse(await readBody(req)) as {
+            const { rfc, password, tipo } = JSON.parse(await readBody(req)) as {
               rfc: string;
               password: string;
+              tipo?: unknown;
             };
-            const creds = await store.load(rfc);
+            const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
+            const creds = await store.load(rfc, credTipo);
             if (!creds) {
-              send(404, { ok: false, error: `No hay e-firma guardada para el RFC ${rfc}` });
+              send(404, { ok: false, error: `No hay credencial guardada para el RFC ${rfc}` });
               return;
             }
             // Re-validate the stored .cer/.key against the re-entered password,
             // then re-persist the password (the keychain write may have failed
             // on the original onboarding).
-            const info = creds.tipo === "csd" ? inspectCsd(creds.certPem, creds.keyPem, password) : inspectFiel(creds.certPem, creds.keyPem, password).info;
+            const info = credTipo === "csd" ? inspectCsd(creds.certPem, creds.keyPem, password) : inspectFiel(creds.certPem, creds.keyPem, password).info;
             let passwordPersisted = true;
             let keychainError: string | null = null;
             try {
-              await saveFielPassword(keychain, info.rfc, password);
+              await saveFielPassword(keychain, info.rfc, password, credTipo);
             } catch (err) {
               passwordPersisted = false;
               keychainError = (err as Error).message;
