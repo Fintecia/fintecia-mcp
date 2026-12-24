@@ -67,4 +67,13 @@ describe("validarPreTimbre (T8)", () => {
   it("detecta la falta de Sello", () => {
     expect(validarPreTimbre(XML, credential)).toContain("falta Sello");
   });
+
+  it("un CFDI con acentos sella y valida (cadena original en UTF-8)", () => {
+    const conAcentos = XML.replace(
+      'Descripcion="Servicio"',
+      'Descripcion="tecnologías de la información"',
+    );
+    const sealed = sealCfdi(conAcentos, credential);
+    expect(validarPreTimbre(sealed, credential)).toEqual([]);
+  });
 });
