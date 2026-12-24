@@ -77,7 +77,6 @@ export default function IdentidadScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
   const [csdSaving, setCsdSaving] = useState(false);
-  const [csdRfc, setCsdRfc] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -116,8 +115,8 @@ export default function IdentidadScreen() {
   };
 
   const submitCsd = async () => {
-    if (!csdCerB64 || !csdKeyB64 || !csdRfc) {
-      setError('Completa RFC, certificado y llave del CSD.');
+    if (!csdCerB64 || !csdKeyB64) {
+      setError('Completa certificado y llave del CSD.');
       return;
     }
     setCsdSaving(true);
@@ -126,12 +125,12 @@ export default function IdentidadScreen() {
       const res = await fetch('/fiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd', rfc: csdRfc }),
+        body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd' }),
       });
       const body = (await res.json()) as { ok?: boolean; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo validar');
       setAddCsd(false);
-      setCsdCerB64(null); setCsdCerName(null); setCsdKeyB64(null); setCsdKeyName(null); setCsdPassword(''); setCsdRfc('');
+      setCsdCerB64(null); setCsdCerName(null); setCsdKeyB64(null); setCsdKeyName(null); setCsdPassword('');
       await load();
     } catch (e) {
       setError(`No se pudo guardar el CSD: ${(e as Error).message}`);
@@ -287,7 +286,6 @@ export default function IdentidadScreen() {
           <Text className="text-sm font-bold text-foreground">Agregar CSD (facturar)</Text>
           {addCsd ? (
             <View className="mt-3 gap-3">
-              <Input value={csdRfc} onChangeText={(t) => setCsdRfc(t.toUpperCase())} placeholder="RFC" autoCapitalize="characters" maxLength={13} />
               <Pressable onPress={() => pickCsdFile('cer')} className="rounded-lg border border-border bg-background px-4 py-3" accessibilityRole="button">
                 <Text className="text-sm font-semibold text-foreground">{csdCerName ? `Certificado: ${csdCerName}` : 'Subir certificado (.cer)'}</Text>
               </Pressable>
