@@ -38,6 +38,13 @@ const EMPTY_FORM = {
   emails: '',
 };
 
+// RFC genéricos del SAT (receptores sin RFC identificable). "616" = Sin obligaciones
+// fiscales; "S01" = Sin efectos fiscales (default seguro, editable en el form).
+const RFC_GENERICOS = {
+  publico: { rfc: 'XAXX010101000', razonSocial: 'PÚBLICO EN GENERAL', regimenFiscalReceptor: '616', usoCfdi: 'S01' },
+  extranjero: { rfc: 'XEXX010101000', razonSocial: 'EXTRANJERO', regimenFiscalReceptor: '616', usoCfdi: 'S01' },
+} as const;
+
 const PAGE_SIZE = 25;
 
 /**
@@ -236,6 +243,12 @@ export default function ClientsScreen() {
     />
   );
 
+  const prefillGenerico = (key: keyof typeof RFC_GENERICOS) => {
+    const g = RFC_GENERICOS[key];
+    setForm((f) => ({ ...f, rfc: g.rfc, razonSocial: g.razonSocial, regimenFiscalReceptor: g.regimenFiscalReceptor, usoCfdi: g.usoCfdi }));
+    setEditingId(null);
+  };
+
   return (
     <ScrollView ref={scrollRef} className="flex-1 bg-background">
       <Header>
@@ -272,6 +285,16 @@ export default function ClientsScreen() {
               </Text>
             ) : null}
             <Text className="text-sm font-bold text-foreground">{editingId ? 'Editar cliente' : 'Nuevo cliente'}</Text>
+            {!editingId ? (
+              <View className="flex-row flex-wrap gap-2">
+                <Button size="sm" variant="outline" onPress={() => prefillGenerico('publico')} textClassName="text-xs font-semibold">
+                  Público en general
+                </Button>
+                <Button size="sm" variant="outline" onPress={() => prefillGenerico('extranjero')} textClassName="text-xs font-semibold">
+                  Extranjero
+                </Button>
+              </View>
+            ) : null}
             {field('rfc', 'RFC del receptor (ej. AAA010101AAA)')}
             {field('razonSocial', 'Razón social / nombre')}
             {field('codigoPostal', 'Código postal')}
