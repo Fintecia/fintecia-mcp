@@ -132,3 +132,57 @@ export function periodPresets(now: Date = new Date()): PeriodOption[] {
 export function periodTriggerLabel(periodKey: string): string {
   return periodLabel(periodKey);
 }
+
+/** Rango inclusivo de fechas `YYYY-MM-DD` que cubre un `periodKey`. */
+export interface PeriodRange {
+  from: string; // YYYY-MM-DD (inclusive)
+  to: string; // YYYY-MM-DD (inclusive)
+}
+
+function daysInMonth(year: number, month: number): number {
+  // month 1-12 → día 0 del mes siguiente = último día del mes actual.
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** Rango de fechas (inclusivo) de un mes `YYYY-MM`. */
+function monthRange(year: number, month: number): PeriodRange {
+  return {
+    from: `${year}-${pad2(month)}-01`,
+    to: `${year}-${pad2(month)}-${pad2(daysInMonth(year, month))}`,
+  };
+}
+
+/**
+ * Rango inclusivo `{ from, to }` (fechas `YYYY-MM-DD`) de un `periodKey`.
+ * Mes → 1..último día; trimestre → primer día del primer mes..último día del
+ * último mes; año → 1-ene..31-dic.
+ */
+export function periodRange(periodKey: string): PeriodRange {
+  const month = /^(\d{4})-(\d{2})$/.exec(periodKey);
+  if (month) {
+    return monthRange(Number(month[1]), Number(month[2]));
+  }
+  const quarter = /^(\d{4})-Q([1-4])$/.exec(periodKey);
+  if (quarter) {
+    const year = Number(quarter[1]);
+    const firstMonth = (Number(quarter[2]) - 1) * 3 + 1;
+    const lastMonth = firstMonth + 2;
+    const first = monthRange(year, firstMonth);
+    const last = monthRange(year, lastMonth);
+    return { from: first.from, to: last.to };
+  }
+  if (/^\d{4}$/.test(periodKey)) {
+    return { from: `${periodKey}-01-01`, to: `${periodKey}-12-31` };
+  }
+  throw new Error(`unsupported_period_key: ${periodKey}`);
+}
+
+/**
+ * True si una fecha ISO (`YYYY-MM-DD` o `YYYY-MM-DDThh:mm…`) cae dentro del
+ * rango inclusivo `{from,to}` (comparación lexicográfica sobre la parte de
+ * fecha). Una fecha vacía/malformada nunca matchea.
+ */
+export function inRange(fecha: string | null | undefined, range: PeriodRange): boolean {
+  const d = (fecha ?? '').slice(0, 10);
+  return d !== '' && d >= range.from && d <= range.to;
+}
