@@ -1,5 +1,6 @@
 import { X509Certificate } from "node:crypto";
 import { Fiel } from "@nodecfdi/sat-ws-descarga-masiva";
+import { Credential } from "@nodecfdi/credentials/node";
 
 /**
  * FIEL inspection — thin wrapper over nodecfdi's `Fiel` (the same library the
@@ -88,5 +89,38 @@ export function inspectFiel(
       isValid: true,
       validTo: extractValidTo(pem),
     },
+  };
+}
+
+/**
+ * CSD inspection — the FIEL path (`inspectFiel`) uses nodecfdi's `Fiel`, whose
+ * `isValid()` rejects non-FIEL certificates. A CSD (con `OU` = sucursal) must
+ * be validated with `Credential` + `isCsd()` instead.
+ */
+export function inspectCsd(
+  certPem: string,
+  keyPem: string,
+  passPhrase: string,
+): FielInfo {
+  const credential = Credential.create(certPem, keyPem, passPhrase);
+
+  if (!credential.isCsd()) {
+    throw new Error("No es un Certificado de Sello Digital (CSD)");
+  }
+
+  const certificate = credential.certificate();
+  if (!certificate.validOn()) {
+    throw new Error("CSD vencido o no vigente");
+  }
+
+  const pem = certificate.pem();
+
+  return {
+    rfc: credential.rfc(),
+    serial: certificate.serialNumber().decimal(),
+    pem,
+    razonSocial: extractRazonSocial(pem),
+    isValid: true,
+    validTo: extractValidTo(pem),
   };
 }

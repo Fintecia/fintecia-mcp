@@ -6,7 +6,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { inspectFiel, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
+import { inspectFiel, inspectCsd, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { bundledWebappDist } from "../webappDist.js";
 import { resolveWebappDist } from "../ota/resolveDist.js";
@@ -983,7 +983,7 @@ export async function startOnboardServer(
             const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
             const cer = decodeFileForFiel(cerB64, 'cert');
             const key = decodeFileForFiel(keyB64, 'key');
-            const { info } = inspectFiel(cer, key, password);
+            const info = credTipo === "csd" ? inspectCsd(cer, key, password) : inspectFiel(cer, key, password).info;
             await store.store({ rfc: info.rfc, tipo: credTipo, certPem: info.pem, keyPem: key });
             // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
@@ -1063,7 +1063,7 @@ export async function startOnboardServer(
             // Re-validate the stored .cer/.key against the re-entered password,
             // then re-persist the password (the keychain write may have failed
             // on the original onboarding).
-            const { info } = inspectFiel(creds.certPem, creds.keyPem, password);
+            const info = creds.tipo === "csd" ? inspectCsd(creds.certPem, creds.keyPem, password) : inspectFiel(creds.certPem, creds.keyPem, password).info;
             let passwordPersisted = true;
             let keychainError: string | null = null;
             try {
