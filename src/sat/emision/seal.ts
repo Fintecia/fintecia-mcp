@@ -29,7 +29,12 @@ export function signCadenaOriginal(
   cadenaOriginal: string,
   credential: Credential,
 ): string {
-  const signature = credential.sign(cadenaOriginal, "sha256");
+  // La cadena original del SAT es UTF-8. node-forge firma la cadena como bytes
+  // raw (latin1), así que la convertimos a un "binary string" de sus bytes UTF-8
+  // antes de firmar: sin esto, los acentos (p.ej. "PÚBLICO", "tecnologías")
+  // quedan mal codificados y el sello no verifica ante el PAC.
+  const utf8Binary = Buffer.from(cadenaOriginal, "utf8").toString("latin1");
+  const signature = credential.sign(utf8Binary, "sha256");
   return binaryToBase64(signature);
 }
 

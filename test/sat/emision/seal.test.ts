@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { Credential } from "@nodecfdi/credentials/node";
 import {
   signCadenaOriginal,
@@ -64,6 +65,16 @@ describe("signCadenaOriginal (T5)", () => {
     const a = signCadenaOriginal("cadena A", credential);
     const b = signCadenaOriginal("cadena A", credential);
     expect(a).toBe(b);
+  });
+
+  it("firma la cadena en UTF-8 (los acentos no rompen el sello)", () => {
+    const cadena = "PÚBLICO EN GENERAL | tecnologías de la información";
+    const sello = signCadenaOriginal(cadena, credential);
+
+    const pubKey = createPublicKey(credential.certificate().pem());
+    const sig = Buffer.from(sello, "base64");
+    // El SAT verifica sobre los bytes UTF-8 de la cadena original.
+    expect(cryptoVerify("sha256", Buffer.from(cadena, "utf8"), pubKey, sig)).toBe(true);
   });
 
   it("produce sellos distintos para cadenas distintas", () => {
