@@ -50,7 +50,7 @@ import {
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
-import { premiumUnlockRoute, remindersRoute } from "./routes.js";
+import { premiumUnlockRoute, remindersRoute, recurringActionRoute } from "./routes.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -1181,32 +1181,12 @@ export async function startOnboardServer(
           return;
         }
         if (req.method === "POST" && req.url === "/api/recurring-action") {
-          try {
-            const raw = await readBody(req);
-            const body = JSON.parse(raw) as RecurringActionInput & { action?: string };
-            const action = body.action;
-            if (
-              action !== "confirm" &&
-              action !== "ignore" &&
-              action !== "toggle-autoEmit" &&
-              action !== "edit"
-            ) {
-              send(400, { ok: false, error: "invalid action" });
-              return;
-            }
-            const state = await recurringAction(recurring, body);
-            if (action === "ignore") {
-              send(200, { ok: true, ignored: state.ignored });
-            } else {
-              send(200, { ok: true, confirmed: state.confirmed });
-            }
-          } catch (err) {
-            if (err instanceof RecurringNotFoundError) {
-              send(404, { ok: false, error: err.message });
-            } else {
-              send(500, { ok: false, error: (err as Error).message });
-            }
-          }
+          // Contrato HTTP extraído (400/404/500) en `recurringActionRoute`.
+          const result = await recurringActionRoute({
+            readBody: () => readBody(req),
+            run: (input) => recurringAction(recurring, input),
+          });
+          send(result.status, result.body);
           return;
         }
 

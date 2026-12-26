@@ -39,6 +39,14 @@ export class RecurringNotFoundError extends Error {
   }
 }
 
+/** Error tipado para "edit" con un monto no numérico (el caller mapea a 400). */
+export class RecurringInvalidAmountError extends Error {
+  constructor(value: unknown) {
+    super(`averageAmount inválido para edit: ${String(value)}`);
+    this.name = "RecurringInvalidAmountError";
+  }
+}
+
 export async function recurringAction(
   store: RecurringStore,
   input: RecurringActionInput,
@@ -78,9 +86,7 @@ export async function recurringAction(
       // "éxito silencioso" (antes Number.isFinite lo ignoraba y reportaba ok).
       const amount = Number(input.averageAmount);
       if (!Number.isFinite(amount)) {
-        throw new Error(
-          `averageAmount inválido para edit: ${String(input.averageAmount)}`,
-        );
+        throw new RecurringInvalidAmountError(input.averageAmount);
       }
       return store.confirm({ ...existing, averageAmount: amount });
     }
