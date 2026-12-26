@@ -60,9 +60,9 @@ try {
   const stored = await store.load("ABC831011XYZ");
   if (!stored) throw new Error("FIEL not stored after onboarding");
 
-  // fiel_loaded fires exactly once, on FIEL validation + storage success.
+  // fiel_configured fires exactly once, on FIEL validation + storage success.
   if (fielLoadedCount !== 1) {
-    throw new Error(`fiel_loaded not emitted exactly once (count=${fielLoadedCount})`);
+    throw new Error(`fiel_configured not emitted exactly once (count=${fielLoadedCount})`);
   }
 
   // A corrupt key must be rejected, not stored.
@@ -73,9 +73,9 @@ try {
   });
   if (bad.status !== 400) throw new Error("expected 400 on corrupt key");
 
-  // A rejected FIEL must NOT emit fiel_loaded again.
+  // A rejected FIEL must NOT emit fiel_configured again.
   if (fielLoadedCount !== 1) {
-    throw new Error(`fiel_loaded emitted on a rejected FIEL (count=${fielLoadedCount})`);
+    throw new Error(`fiel_configured emitted on a rejected FIEL (count=${fielLoadedCount})`);
   }
 
   // /efirmas lists stored e-firmas (RFC + keyring password status); /refiel re-persists the password.

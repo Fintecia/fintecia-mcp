@@ -108,7 +108,7 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
       session,
       undefined,
       keychain,
-      () => telemetry.emit("fiel_loaded"),
+      () => telemetry.emit("fiel_configured"),
       cifradoBinario,
       (rfc) => triggerDownloadForRfc(deps, rfc),
       autoDownload,

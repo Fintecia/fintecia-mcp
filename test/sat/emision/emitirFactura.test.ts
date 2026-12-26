@@ -104,8 +104,8 @@ describe("emitirFactura (orquestación compartida)", () => {
     expect(result.serie).toBe("A");
     expect(result.folio).toBe("1");
 
-    // Evento first_invoice (primer receptor) con origin manual.
-    expect(emitted).toEqual([["first_invoice", { origin: "manual" }]]);
+    // Evento invoice_issued (primer receptor → is_new_receptor: true) con origin manual.
+    expect(emitted).toEqual([["invoice_issued", { origin: "manual", is_new_receptor: true }]]);
   });
 
   it("IGNORA el serie/folio que manda el caller (control interno)", async () => {

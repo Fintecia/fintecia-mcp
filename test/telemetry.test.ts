@@ -56,7 +56,7 @@ describe("TelemetryClient", () => {
 
     client.emit("first_run");
     client.emit("login_started");
-    client.emit("fiel_loaded");
+    client.emit("fiel_configured");
     client.emit("download_completed");
     await client.flush();
 

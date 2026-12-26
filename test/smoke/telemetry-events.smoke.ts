@@ -1,5 +1,5 @@
 // Smoke test for the activation telemetry events emitted by the download flow:
-// download_started / download_completed / upload_completed / first_use_completed.
+// download_started / download_completed / upload_completed / cfdi_downloaded.
 //
 // Runs via tsx (the handler orchestrates a nodecfdi seam), so the SAT download
 // client is injected as a fake (no SAT network) and the upload fetch is
@@ -85,9 +85,9 @@ try {
     throw new Error(`download_completed wrong payload: ${JSON.stringify(events)}`);
   }
 
-  const firstUse = byName("first_use_completed");
-  if (firstUse.length !== 1 || firstUse[0].data?.jobId !== jobId) {
-    throw new Error(`first_use_completed wrong payload: ${JSON.stringify(events)}`);
+  const downloaded = byName("cfdi_downloaded");
+  if (downloaded.length !== 1 || downloaded[0].data?.jobId !== jobId) {
+    throw new Error(`cfdi_downloaded wrong payload: ${JSON.stringify(events)}`);
   }
 
   const uploaded = byName("upload_completed");
@@ -108,7 +108,7 @@ try {
     }
   }
 
-  console.log(`OK: download_started/download_completed/upload_completed/first_use_completed (jobId=${jobId})`);
+  console.log(`OK: download_started/download_completed/upload_completed/cfdi_downloaded (jobId=${jobId})`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
