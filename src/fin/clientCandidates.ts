@@ -52,3 +52,15 @@ export function filterCandidates(
   );
   return candidates.filter((c) => !exclude.has(c.rfc.trim().toUpperCase()));
 }
+
+/**
+ * Deriva candidatos + aplica el dedupe en UNA sola fuente, compartida por el
+ * tool `fintecia_client_candidates` y el endpoint `/api/candidates`. El tool
+ * excluye los RFCs ignorados (locales); la webapp además los ya registrados.
+ */
+export function derivarCandidatos(
+  entries: CfdiIndexEntry[],
+  excludeRfcs: Set<string>,
+): ClientCandidate[] {
+  return filterCandidates(deriveClientCandidates(entries), excludeRfcs);
+}

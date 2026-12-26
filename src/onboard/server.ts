@@ -20,7 +20,7 @@ import {
 } from "../fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
-import { deriveClientCandidates, filterCandidates } from "../fin/clientCandidates.js";
+import { derivarCandidatos } from "../fin/clientCandidates.js";
 import { readAutoDownloadSettings } from "../config.js";
 import { autoDownloadAction } from "../sat/autoDownloadAction.js";
 import type { AutoDownloadController, TelemetryEmitter } from "../handlers.js";
@@ -1427,7 +1427,6 @@ export async function startOnboardServer(
               cifrado,
             });
             const entries = await index.entries();
-            const candidates = deriveClientCandidates(entries);
 
             // RFCs a excluir: los ya registrados (dedupe W3) + los ignorados (W4).
             const excludeRfcs = new Set<string>(await ignoredCandidates.list());
@@ -1450,7 +1449,8 @@ export async function startOnboardServer(
               }
             }
 
-            send(200, { candidates: filterCandidates(candidates, excludeRfcs) });
+            // Deriva + dedupe en UNA fuente (`derivarCandidatos`), igual que el tool.
+            send(200, { candidates: derivarCandidatos(entries, excludeRfcs) });
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }

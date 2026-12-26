@@ -1,4 +1,4 @@
-import { deriveClientCandidates, filterCandidates } from "../../src/fin/clientCandidates.js";
+import { deriveClientCandidates, filterCandidates, derivarCandidatos } from "../../src/fin/clientCandidates.js";
 import type { CfdiIndexEntry } from "../../src/fin/cfdiIndex.js";
 
 function entry(overrides: Partial<CfdiIndexEntry>): CfdiIndexEntry {
@@ -87,5 +87,26 @@ describe("filterCandidates", () => {
   it("devuelve vacío si todos están excluidos", () => {
     const candidates = [{ rfc: "AAA010101AAA", nombre: "Cliente A" }];
     expect(filterCandidates(candidates, new Set(["AAA010101AAA"]))).toEqual([]);
+  });
+});
+
+describe("derivarCandidatos (deriva + dedupe en una fuente)", () => {
+  it("deriva y excluye los RFCs ignorados (case-insensitive)", () => {
+    const result = derivarCandidatos(
+      [
+        entry({ receptorRfc: "AAA010101AAA", receptorNombre: "Cliente A" }),
+        entry({ receptorRfc: "BBB010101BBB", receptorNombre: "Cliente B" }),
+      ],
+      new Set(["aaa010101aaa"]),
+    );
+    expect(result).toEqual([{ rfc: "BBB010101BBB", nombre: "Cliente B" }]);
+  });
+
+  it("sin exclusiones devuelve todos los candidatos", () => {
+    const result = derivarCandidatos(
+      [entry({ receptorRfc: "AAA010101AAA", receptorNombre: "Cliente A" })],
+      new Set(),
+    );
+    expect(result).toEqual([{ rfc: "AAA010101AAA", nombre: "Cliente A" }]);
   });
 });
