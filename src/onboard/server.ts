@@ -6,7 +6,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { inspectFiel, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
+import { inspectFiel, inspectCsd, extractRazonSocial, extractValidTo } from "../fiel/fiel.js";
 import { decodeFileForFiel } from "../fiel/decode.js";
 import { bundledWebappDist } from "../webappDist.js";
 import { resolveWebappDist } from "../ota/resolveDist.js";
@@ -901,17 +901,26 @@ export async function startOnboardServer(
             return;
           }
           const rfcs = await store.list();
-          const efirmas = await Promise.all(
-            rfcs.map(async (rfc) => {
-              const creds = await store.load(rfc, "fiel");
-              return {
+          const efirmas: Array<{
+            rfc: string;
+            tipo: CredencialTipo;
+            razonSocial: string | null;
+            validTo: string | null;
+            hasPassword: boolean;
+          }> = [];
+          for (const rfc of rfcs) {
+            for (const tipo of ["fiel", "csd"] as const) {
+              const creds = await store.load(rfc, tipo);
+              if (!creds) continue;
+              efirmas.push({
                 rfc,
-                razonSocial: creds ? extractRazonSocial(creds.certPem) : null,
-                validTo: creds ? extractValidTo(creds.certPem) : null,
-                hasPassword: (await keychain.get(fielKeychainKey(rfc))) !== null,
-              };
-            }),
-          );
+                tipo,
+                razonSocial: extractRazonSocial(creds.certPem),
+                validTo: extractValidTo(creds.certPem),
+                hasPassword: (await keychain.get(fielKeychainKey(rfc, tipo))) !== null,
+              });
+            }
+          }
           send(200, { efirmas });
           return;
         }
@@ -983,7 +992,7 @@ export async function startOnboardServer(
             const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
             const cer = decodeFileForFiel(cerB64, 'cert');
             const key = decodeFileForFiel(keyB64, 'key');
-            const { info } = inspectFiel(cer, key, password);
+            const info = credTipo === "csd" ? inspectCsd(cer, key, password) : inspectFiel(cer, key, password).info;
             await store.store({ rfc: info.rfc, tipo: credTipo, certPem: info.pem, keyPem: key });
             // Activation telemetry: the credencial was validated (Autentica analog)
             // and stored — emit fiel_loaded exactly once per successful load.
@@ -1051,23 +1060,25 @@ export async function startOnboardServer(
             return;
           }
           try {
-            const { rfc, password } = JSON.parse(await readBody(req)) as {
+            const { rfc, password, tipo } = JSON.parse(await readBody(req)) as {
               rfc: string;
               password: string;
+              tipo?: unknown;
             };
-            const creds = await store.load(rfc);
+            const credTipo: CredencialTipo = tipo === "csd" ? "csd" : "fiel";
+            const creds = await store.load(rfc, credTipo);
             if (!creds) {
-              send(404, { ok: false, error: `No hay e-firma guardada para el RFC ${rfc}` });
+              send(404, { ok: false, error: `No hay credencial guardada para el RFC ${rfc}` });
               return;
             }
             // Re-validate the stored .cer/.key against the re-entered password,
             // then re-persist the password (the keychain write may have failed
             // on the original onboarding).
-            const { info } = inspectFiel(creds.certPem, creds.keyPem, password);
+            const info = credTipo === "csd" ? inspectCsd(creds.certPem, creds.keyPem, password) : inspectFiel(creds.certPem, creds.keyPem, password).info;
             let passwordPersisted = true;
             let keychainError: string | null = null;
             try {
-              await saveFielPassword(keychain, info.rfc, password);
+              await saveFielPassword(keychain, info.rfc, password, credTipo);
             } catch (err) {
               passwordPersisted = false;
               keychainError = (err as Error).message;

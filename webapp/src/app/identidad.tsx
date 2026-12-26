@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { View, Pressable, ScrollView, ActivityIndicator } from "react-native";
 import { Text } from "@/components/ui/text";
 import { Input } from "@/components/ui/input";
@@ -42,6 +42,7 @@ function PasswordField({ value, onChange, placeholder }: { value: string; onChan
 
 interface EfirmaItem {
   rfc: string;
+  tipo: 'fiel' | 'csd';
   razonSocial: string | null;
   validTo: string | null;
   hasPassword: boolean;
@@ -57,16 +58,18 @@ export default function IdentidadScreen() {
   const [efirmas, setEfirmas] = useState<EfirmaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
   // Re-ingreso de contraseña (cuando el keyring no la tiene).
   const [relinkRfc, setRelinkRfc] = useState<string | null>(null);
+  const [relinkTipo, setRelinkTipo] = useState<'fiel' | 'csd'>('fiel');
   const [relinkPassword, setRelinkPassword] = useState('');
   const [relinking, setRelinking] = useState(false);
   const [relinkError, setRelinkError] = useState<string | null>(null);
   const [relinkNotice, setRelinkNotice] = useState<string | null>(null);
 
   // Confirmación de borrado.
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ rfc: string; tipo: 'fiel' | 'csd' } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Alta de CSD (solo CSD — la e-firma se agrega en onboard).
@@ -77,7 +80,6 @@ export default function IdentidadScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
   const [csdSaving, setCsdSaving] = useState(false);
-  const [csdRfc, setCsdRfc] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +100,24 @@ export default function IdentidadScreen() {
     void load();
   }, [load]);
 
+  // Agrupa las credenciales por RFC (una card por contribuyente) y aplica el filtro.
+  const grupos = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const map = new Map<string, { rfc: string; razonSocial: string | null; creds: EfirmaItem[] }>();
+    for (const e of efirmas) {
+      let g = map.get(e.rfc);
+      if (!g) {
+        g = { rfc: e.rfc, razonSocial: e.razonSocial, creds: [] };
+        map.set(e.rfc, g);
+      }
+      g.creds.push(e);
+    }
+    return [...map.values()].filter((g) => {
+      if (!q) return true;
+      return g.rfc.toLowerCase().includes(q) || (g.razonSocial ?? '').toLowerCase().includes(q);
+    });
+  }, [efirmas, search]);
+
   const pickCsdFile = async (kind: 'cer' | 'key') => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -116,8 +136,8 @@ export default function IdentidadScreen() {
   };
 
   const submitCsd = async () => {
-    if (!csdCerB64 || !csdKeyB64 || !csdRfc) {
-      setError('Completa RFC, certificado y llave del CSD.');
+    if (!csdCerB64 || !csdKeyB64) {
+      setError('Completa certificado y llave del CSD.');
       return;
     }
     setCsdSaving(true);
@@ -126,12 +146,12 @@ export default function IdentidadScreen() {
       const res = await fetch('/fiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd', rfc: csdRfc }),
+        body: JSON.stringify({ cerB64: csdCerB64, keyB64: csdKeyB64, password: csdPassword, tipo: 'csd' }),
       });
       const body = (await res.json()) as { ok?: boolean; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo validar');
       setAddCsd(false);
-      setCsdCerB64(null); setCsdCerName(null); setCsdKeyB64(null); setCsdKeyName(null); setCsdPassword(''); setCsdRfc('');
+      setCsdCerB64(null); setCsdCerName(null); setCsdKeyB64(null); setCsdKeyName(null); setCsdPassword('');
       await load();
     } catch (e) {
       setError(`No se pudo guardar el CSD: ${(e as Error).message}`);
@@ -149,7 +169,7 @@ export default function IdentidadScreen() {
       const res = await fetch('/refiel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc: relinkRfc, password: relinkPassword }),
+        body: JSON.stringify({ rfc: relinkRfc, tipo: relinkTipo, password: relinkPassword }),
       });
       const body = (await res.json()) as { ok?: boolean; passwordPersisted?: boolean; keychainError?: string; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo guardar');
@@ -168,14 +188,14 @@ export default function IdentidadScreen() {
     }
   };
 
-  const removeEfirma = async (rfc: string) => {
+  const removeEfirma = async (rfc: string, tipo: 'fiel' | 'csd') => {
     setDeleting(true);
     setError(null);
     try {
       const res = await fetch('/fiel', {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ rfc }),
+        body: JSON.stringify({ rfc, tipo }),
       });
       const body = (await res.json()) as { ok?: boolean; error?: string };
       if (!body.ok) throw new Error(body.error ?? 'no se pudo eliminar');
@@ -199,8 +219,8 @@ export default function IdentidadScreen() {
 
       <View className="mx-auto w-full max-w-2xl px-6 py-6">
         <Text variant="muted" className="mb-4 text-sm leading-relaxed">
-          Tus credenciales guardadas en esta máquina. La e-firma descarga tus CFDI; el CSD firma tus
-          facturas. Nada sale de esta máquina.
+          Todas las credenciales guardadas en esta máquina — pueden ser de varios contribuyentes.
+          La e-firma descarga CFDI; el CSD firma facturas. Nada sale de esta máquina.
         </Text>
 
         {error ? (
@@ -215,70 +235,93 @@ export default function IdentidadScreen() {
           </Text>
         ) : (
           <View className="gap-3">
-            {efirmas.map((e) => (
-              <View key={e.rfc} className="rounded-2xl border border-border bg-card p-4">
-                <View className="flex-row items-start justify-between">
-                  <View className="flex-1 pr-3">
-                    <Text className="text-[15px] font-bold text-foreground">
-                      {e.razonSocial ?? e.rfc}
-                    </Text>
-                    <Text variant="muted" className="mt-0.5 text-xs">{e.rfc}</Text>
-                    {e.validTo ? (
-                      <Text variant="muted" className="mt-1 text-xs">
-                        Vence: {new Date(e.validTo).toLocaleDateString('es-MX')}
-                      </Text>
-                    ) : null}
+            <Input
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Buscar por RFC o razón social"
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+
+            {grupos.length === 0 ? (
+              <Text variant="muted" className="mt-8 text-center text-sm">
+                Sin coincidencias para «{search}».
+              </Text>
+            ) : (
+              grupos.map((g) => (
+                <View key={g.rfc} className="rounded-2xl border border-border bg-card p-4">
+                  <View className="mb-3">
+                    <Text className="text-[15px] font-bold text-foreground">{g.razonSocial ?? g.rfc}</Text>
+                    <Text variant="muted" className="mt-0.5 text-xs">{g.rfc}</Text>
                   </View>
-                  <Text className={`text-xs font-medium ${e.hasPassword ? 'text-foreground' : 'text-destructive'}`}>
-                    {e.hasPassword ? '✓ lista para usar' : '⚠ falta la contraseña'}
-                  </Text>
+                  <View className="gap-2">
+                    {g.creds.map((e) => (
+                      <View key={`${e.rfc}:${e.tipo}`} className="rounded-xl border border-border/60 bg-background/50 p-3">
+                        <View className="flex-row items-start justify-between">
+                          <View className="flex-1 pr-3">
+                            <Text className="text-sm font-semibold text-foreground">
+                              {e.tipo === 'csd' ? 'CSD · firma facturas' : 'e-firma · descarga CFDI'}
+                            </Text>
+                            {e.validTo ? (
+                              <Text variant="muted" className="mt-0.5 text-xs">
+                                Vence: {new Date(e.validTo).toLocaleDateString('es-MX')}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text className={`text-xs font-medium ${e.hasPassword ? 'text-foreground' : 'text-destructive'}`}>
+                            {e.hasPassword ? '✓ lista' : '⚠ falta contraseña'}
+                          </Text>
+                        </View>
+
+                        {!e.hasPassword && (relinkRfc !== e.rfc || relinkTipo !== e.tipo) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="mt-2"
+                            textClassName="text-xs font-semibold"
+                            onPress={() => { setRelinkRfc(e.rfc); setRelinkTipo(e.tipo); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
+                          >
+                            Re-ingresar contraseña
+                          </Button>
+                        )}
+
+                        {!e.hasPassword && relinkRfc === e.rfc && relinkTipo === e.tipo && (
+                          <View className="mt-2 gap-2">
+                            <PasswordField value={relinkPassword} onChange={setRelinkPassword} placeholder="Contraseña de la llave" />
+                            <View className="flex-row gap-2">
+                              <Button size="sm" className="flex-1" loading={relinking} onPress={submitRelink} textClassName="text-xs font-semibold">
+                                Guardar
+                              </Button>
+                              <Button size="sm" variant="outline" onPress={() => setRelinkRfc(null)} textClassName="text-xs font-semibold">
+                                Cancelar
+                              </Button>
+                            </View>
+                            {relinkError ? <Text variant="small" className="text-destructive">{relinkError}</Text> : null}
+                            {relinkNotice ? <Text variant="small" className="text-foreground">{relinkNotice}</Text> : null}
+                          </View>
+                        )}
+
+                        {deleteTarget?.rfc === e.rfc && deleteTarget?.tipo === e.tipo ? (
+                          <View className="mt-2 flex-row items-center gap-2">
+                            <Text variant="muted" className="flex-1 text-xs">¿Eliminar {e.tipo === 'csd' ? 'CSD' : 'e-firma'}?</Text>
+                            <Button size="sm" variant="destructive" loading={deleting} onPress={() => removeEfirma(e.rfc, e.tipo)} textClassName="text-xs font-semibold">
+                              Sí
+                            </Button>
+                            <Button size="sm" variant="outline" onPress={() => setDeleteTarget(null)} textClassName="text-xs font-semibold">
+                              No
+                            </Button>
+                          </View>
+                        ) : (
+                          <Button size="sm" variant="ghost" className="mt-2" textClassName="text-xs font-semibold text-destructive" onPress={() => setDeleteTarget({ rfc: e.rfc, tipo: e.tipo })}>
+                            Eliminar
+                          </Button>
+                        )}
+                      </View>
+                    ))}
+                  </View>
                 </View>
-
-                {!e.hasPassword && relinkRfc !== e.rfc && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-3"
-                    textClassName="text-sm font-semibold"
-                    onPress={() => { setRelinkRfc(e.rfc); setRelinkPassword(''); setRelinkError(null); setRelinkNotice(null); }}
-                  >
-                    Re-ingresar contraseña
-                  </Button>
-                )}
-
-                {!e.hasPassword && relinkRfc === e.rfc && (
-                  <View className="mt-3 gap-2">
-                    <PasswordField value={relinkPassword} onChange={setRelinkPassword} placeholder="Contraseña de la llave" />
-                    <View className="flex-row gap-2">
-                      <Button size="sm" className="flex-1" loading={relinking} onPress={submitRelink} textClassName="text-sm font-semibold">
-                        Guardar
-                      </Button>
-                      <Button size="sm" variant="outline" onPress={() => setRelinkRfc(null)} textClassName="text-sm font-semibold">
-                        Cancelar
-                      </Button>
-                    </View>
-                    {relinkError ? <Text variant="small" className="text-destructive">{relinkError}</Text> : null}
-                    {relinkNotice ? <Text variant="small" className="text-foreground">{relinkNotice}</Text> : null}
-                  </View>
-                )}
-
-                {deleteTarget === e.rfc ? (
-                  <View className="mt-3 flex-row items-center gap-2">
-                    <Text variant="muted" className="flex-1 text-xs">¿Eliminar {e.rfc}?</Text>
-                    <Button size="sm" variant="destructive" loading={deleting} onPress={() => removeEfirma(e.rfc)} textClassName="text-xs font-semibold">
-                      Sí, eliminar
-                    </Button>
-                    <Button size="sm" variant="outline" onPress={() => setDeleteTarget(null)} textClassName="text-xs font-semibold">
-                      No
-                    </Button>
-                  </View>
-                ) : (
-                  <Button size="sm" variant="ghost" className="mt-3" textClassName="text-xs font-semibold text-destructive" onPress={() => setDeleteTarget(e.rfc)}>
-                    Eliminar
-                  </Button>
-                )}
-              </View>
-            ))}
+              ))
+            )}
           </View>
         )}
 
@@ -287,7 +330,6 @@ export default function IdentidadScreen() {
           <Text className="text-sm font-bold text-foreground">Agregar CSD (facturar)</Text>
           {addCsd ? (
             <View className="mt-3 gap-3">
-              <Input value={csdRfc} onChangeText={(t) => setCsdRfc(t.toUpperCase())} placeholder="RFC" autoCapitalize="characters" maxLength={13} />
               <Pressable onPress={() => pickCsdFile('cer')} className="rounded-lg border border-border bg-background px-4 py-3" accessibilityRole="button">
                 <Text className="text-sm font-semibold text-foreground">{csdCerName ? `Certificado: ${csdCerName}` : 'Subir certificado (.cer)'}</Text>
               </Pressable>

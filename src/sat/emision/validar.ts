@@ -102,8 +102,10 @@ export function validarPreTimbre(
   } else {
     try {
       const cadena = buildCadenaOriginal(xmlSellado);
+      // Igual que el sellado: la cadena se firma/verifica sobre sus bytes UTF-8.
+      const utf8Binary = Buffer.from(cadena, "utf8").toString("latin1");
       const signature = Buffer.from(sello, "base64").toString("binary");
-      if (!credential.verify(cadena, signature, "sha256")) {
+      if (!credential.verify(utf8Binary, signature, "sha256")) {
         errores.push("sello no verifica contra la cadena original");
       }
     } catch (e) {
