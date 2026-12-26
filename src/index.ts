@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createServer, createRuntime } from "./server.js";
-import { checkForUpdate, getLatestVersionFromGithub } from "./updateCheck.js";
+import { checkForUpdate } from "./updateCheck.js";
+import { selfUpdateBinary } from "./selfUpdate.js";
 import { resolveVersion, isBinaryBuild } from "./version.js";
 import { checkForWebappOta } from "./ota/client.js";
 import { detectLaunchMode, shouldOpenBrowser, openBrowser } from "./launch.js";
@@ -10,21 +11,14 @@ import { detectLaunchMode, shouldOpenBrowser, openBrowser } from "./launch.js";
 // npm package, or injected at build time in the compiled binary (version.ts).
 const PKG_VERSION = resolveVersion();
 
-// Fire-and-forget update check: never blocks stdio startup, writes only to
-// stderr (never stdout), and no-ops on any failure. En el binario compilado la
-// versión "latest" sale de las releases de GitHub (no hay npm en la máquina).
-const updateDeps = isBinaryBuild()
-  ? {
-    getLatestVersion: getLatestVersionFromGithub,
-    updateHint:
-        "descargá el binario nuevo desde github.com/Fintecia/fintecia-mcp/releases",
-  }
-  : {};
-
-void checkForUpdate({
-  getInstalledVersion: () => PKG_VERSION,
-  ...updateDeps,
-});
+// Fire-and-forget update: never blocks stdio startup, writes only to stderr
+// (never stdout), and no-ops on any failure. En el binario compilado se
+// auto-actualiza (self-update, issue #112); en el paquete npm solo avisa.
+if (isBinaryBuild()) {
+  void selfUpdateBinary({ getInstalledVersion: () => PKG_VERSION });
+} else {
+  void checkForUpdate({ getInstalledVersion: () => PKG_VERSION });
+}
 
 // OTA de la webapp: fire-and-forget, TTL 1/día, best-effort. Nunca bloquea el
 // arranque; un fallo deja la seed empaquetada como fallback.
