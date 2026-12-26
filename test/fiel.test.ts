@@ -78,4 +78,30 @@ describe("FileFielStore (multi-taxpayer)", () => {
     expect(await store.load("ABC831011XYZ", "csd")).toBeNull();
     expect(await store.load("ABC831011XYZ", "fiel")).not.toBeNull();
   });
+
+  test("storeCsdKey guarda la .key pendiente (sin .cer todavía)", async () => {
+    await store.storeCsdKey("ABC831011XYZ", "PENDING-KEY");
+    expect(await store.hasPendingCsd("ABC831011XYZ")).toBe(true);
+    // Sin .cer, no es un CSD completo: load("csd") es null.
+    expect(await store.load("ABC831011XYZ", "csd")).toBeNull();
+  });
+
+  test("hasPendingCsd es false cuando no hay .key", async () => {
+    expect(await store.hasPendingCsd("ABC831011XYZ")).toBe(false);
+  });
+
+  test("completeCsd escribe el .cer y deja el CSD completo", async () => {
+    await store.storeCsdKey("ABC831011XYZ", "PENDING-KEY");
+    await store.completeCsd("ABC831011XYZ", "CSD-CER");
+
+    expect(await store.hasPendingCsd("ABC831011XYZ")).toBe(false);
+    const csd = await store.load("ABC831011XYZ", "csd");
+    expect(csd!.certPem).toBe("CSD-CER");
+    expect(csd!.keyPem).toBe("PENDING-KEY");
+  });
+
+  test("un CSD completo (store) no se reporta como pendiente", async () => {
+    await store.store({ tipo: "csd", rfc: "ABC831011XYZ", certPem: "CSD-CER", keyPem: "CSD-KEY" });
+    expect(await store.hasPendingCsd("ABC831011XYZ")).toBe(false);
+  });
 });

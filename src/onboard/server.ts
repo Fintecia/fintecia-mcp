@@ -50,7 +50,9 @@ import {
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
-import { premiumUnlockRoute, remindersRoute, recurringActionRoute } from "./routes.js";
+import { premiumUnlockRoute, remindersRoute, recurringActionRoute, csdSolicitudRoute } from "./routes.js";
+import { solicitudCsd } from "../sat/csd-solicitud/solicitud.js";
+import { derToPem } from "../sat/csd-solicitud/pem.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -1112,6 +1114,34 @@ export async function startOnboardServer(
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
+          return;
+        }
+
+        // Genera la solicitud de CSD (.sdg) desde la e-firma local: guarda la .key
+        // como CSD pendiente y devuelve el .sdg (base64) para subirlo a CertiSAT.
+        if (req.method === "POST" && req.url === "/csd-solicitud") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          const fielProvider = new KeychainFielProvider(store, keychain);
+          const result = await csdSolicitudRoute({
+            readBody: () => readBody(req),
+            generar: async (rfc, sucursal, contrasena) => {
+              const archivos = await solicitudCsd(
+                { rfc, sucursal, contrasena },
+                { loadFiel: (r, tipo) => fielProvider.load(r, tipo) },
+              );
+              // La .key (privada) se guarda local como CSD pendiente; NUNCA se expone.
+              await store.storeCsdKey(rfc, derToPem(archivos.key, "ENCRYPTED PRIVATE KEY"));
+              return {
+                sdgBase64: Buffer.from(archivos.sdg).toString("base64"),
+                nombreSdg: archivos.nombreSdg,
+                keyGuardada: true,
+              };
+            },
+          });
+          send(result.status, result.body);
           return;
         }
 

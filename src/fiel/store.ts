@@ -27,6 +27,12 @@ export interface FielStore {
   load(rfc: string, tipo?: CredencialTipo): Promise<FielCredentials | null>;
   list(): Promise<string[]>; // stored RFCs (multi-taxpayer)
   remove(rfc: string, tipo?: CredencialTipo): Promise<void>;
+  /** Guarda la .key del CSD generado (pendiente de .cer). */
+  storeCsdKey(rfc: string, keyPem: string): Promise<void>;
+  /** true si hay una .key de CSD guardada sin .cer (CSD pendiente de completar). */
+  hasPendingCsd(rfc: string): Promise<boolean>;
+  /** Escribe el .cer del CSD junto a la .key ya guardada (completa el CSD). */
+  completeCsd(rfc: string, certPem: string): Promise<void>;
 }
 
 function sanitizeRfc(rfc: string): string {
@@ -98,6 +104,33 @@ export class FileFielStore implements FielStore {
       if (remaining.length === 0) await fs.rmdir(dir);
     } catch {
       // dir inexistente → ya estaba limpio.
+    }
+  }
+
+  async storeCsdKey(rfc: string, keyPem: string): Promise<void> {
+    const dir = this.dirFor(rfc);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, keyFile("csd")), keyPem, { mode: 0o600 });
+  }
+
+  async hasPendingCsd(rfc: string): Promise<boolean> {
+    const dir = this.dirFor(rfc);
+    const hasKey = await this.exists(path.join(dir, keyFile("csd")));
+    const hasCert = await this.exists(path.join(dir, certFile("csd")));
+    return hasKey && !hasCert;
+  }
+
+  async completeCsd(rfc: string, certPem: string): Promise<void> {
+    const dir = this.dirFor(rfc);
+    await fs.writeFile(path.join(dir, certFile("csd")), certPem, { mode: 0o600 });
+  }
+
+  private async exists(p: string): Promise<boolean> {
+    try {
+      await fs.access(p);
+      return true;
+    } catch {
+      return false;
     }
   }
 }
