@@ -39,7 +39,7 @@ import {
   defaultIndexFile,
 } from "./fin/cfdiIndex.js";
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
-import { deriveClientCandidates } from "./fin/clientCandidates.js";
+import { derivarCandidatos } from "./fin/clientCandidates.js";
 import { writeFile } from "node:fs/promises";
 import {
   facturar,
@@ -57,6 +57,7 @@ import {
   type EmitidosStore,
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
+import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "./fin/ignoredCandidates.js";
 import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
 import { runAutoEmit } from "./fin/autoEmitRun.js";
 
@@ -126,6 +127,8 @@ export interface HandlerDeps {
   recurringStore?: RecurringStore;
   /** Store de foliado consecutivo (Serie+Folio, control interno). Default: `FileFolioStore`. */
   folioStore?: FolioStore;
+  /** RFCs ignorados (candidatos a cliente descartados). Default: `FileIgnoredCandidatesStore`. */
+  ignoredCandidates?: IgnoredCandidatesStore;
   /** Store de idempotencia del emitir. Default: `FileIdempotencyStore`. */
   idempotencyStore?: IdempotencyStore;
   /** Controlador de la auto-descarga (seteado por createRuntime tras crearlo). */
@@ -218,6 +221,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   const recurringStore = deps.recurringStore ?? new FileRecurringStore();
   const folioStore = deps.folioStore ?? new FileFolioStore();
+  const ignoredCandidates = deps.ignoredCandidates ?? new FileIgnoredCandidatesStore();
 
   const handlers = new Map<string, ToolHandler>();
 
@@ -586,9 +590,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   });
 
   // Candidatos a clientes desde los CFDI emitidos locales (sin backend).
+  // Deriva + dedupe contra los RFCs ignorados en UNA fuente (`derivarCandidatos`),
+  // igual que la webapp (que además excluye los ya registrados).
   handlers.set("fintecia_client_candidates", async () => {
     const entries = await cfdiIndex.entries();
-    return json({ candidates: deriveClientCandidates(entries) });
+    const ignored = await ignoredCandidates.list();
+    return json({ candidates: derivarCandidatos(entries, ignored) });
   });
 
   // Everything else keeps a stub until its task lands.
