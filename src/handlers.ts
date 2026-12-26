@@ -44,8 +44,7 @@ import {
   facturar,
   type FacturarInput,
 } from "./sat/emision/facturar.js";
-import { buildFacturaPdf } from "./sat/emision/pdf.js";
-import { sendFacturaEmail, type EmailStatus } from "./sat/emision/email.js";
+import { emitirFactura } from "./sat/emision/emitirFactura.js";
 import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
 import { makeStampViaBackend } from "./sat/emision/stamp-client.js";
 import {
@@ -194,28 +193,6 @@ function toFacturarInput(input: Record<string, unknown>): FacturarInput {
     ...(input.serie != null ? { serie: String(input.serie) } : {}),
     ...(input.folio != null ? { folio: String(input.folio) } : {}),
   };
-}
-
-/**
- * Sube el extracto contable del CFDI emitido al backend (S7: mismo flujo que
- * un descargado, `cfdiToEntry`). Sin `uploadBaseUrl` (dev/test) es un no-op.
- */
-async function uploadEmitidoExtracto(
-  deps: HandlerDeps,
-  taxpayerRfc: string,
-  extracto: unknown,
-): Promise<void> {
-  if (!deps.uploadBaseUrl) return;
-  const idToken = await (deps.getAuthToken?.() ?? Promise.resolve(null));
-  if (!idToken) {
-    throw new Error("No autenticado: falta el idToken (fintecia_login)");
-  }
-  const client = new UploadClient({
-    baseUrl: deps.uploadBaseUrl,
-    idToken,
-    fetchFn: deps.fetchFn,
-  });
-  await client.uploadExtractos({ taxpayerRfc, cfdis: [extracto] });
 }
 
 export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler> {
@@ -513,114 +490,53 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
-    // Foliado consecutivo (control interno): auto-asignado, nunca del caller.
-    const folio = await folioStore.nextFolio(factura.emisorRfc);
-    factura.serie = folio.serie;
-    factura.folio = folio.folio;
-    const emitidosStore = deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
-    const idempotencyStore = deps.idempotencyStore ?? new FileIdempotencyStore();
     const idempotencyKey =
       typeof input.idempotencyKey === "string" && input.idempotencyKey.trim() !== ""
         ? input.idempotencyKey.trim()
         : undefined;
 
-    // Idempotencia: si el key ya fue usado, devuelve el resultado guardado (no
-    // re-timbra) — evita gastar un folio en un retry tras timeout/redrop.
-    if (idempotencyKey) {
-      const prior = await idempotencyStore.get(idempotencyKey);
-      if (prior) {
-        return json({
-          uuid: prior.uuid,
-          total: prior.total,
-          status: "timbre_ok",
-          idempotentReplay: true,
-        });
-      }
-    }
-
-    const result = await facturar(factura, {
-      loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
-      stamp: makeStampViaBackend({
-        baseUrl: deps.uploadBaseUrl ?? "",
-        taxpayerRfc: factura.emisorRfc,
-        getAuthToken: deps.getAuthToken ?? (async () => null),
+    const result = await emitirFactura(factura, idempotencyKey, {
+      facturarDeps: {
+        loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+        stamp: makeStampViaBackend({
+          baseUrl: deps.uploadBaseUrl ?? "",
+          taxpayerRfc: factura.emisorRfc,
+          getAuthToken: deps.getAuthToken ?? (async () => null),
+          fetchFn: deps.fetchFn,
+        }),
+        emitidosStore:
+          deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario),
+      },
+      folioStore,
+      idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
+      recurringStore,
+      emit: deps.emit,
+      backend: {
+        baseUrl: deps.uploadBaseUrl,
+        getAuthToken: deps.getAuthToken,
         fetchFn: deps.fetchFn,
-      }),
-      emitidosStore,
+      },
     });
 
-    // FEP #246 — evento de emisión: first_invoice vs invoice (first-vs-recurring
-    // por receptor) + origin (manual vs recurring según el store de confirmadas).
-    {
-      const receptorRfc = factura.receptor.rfc;
-      const first = !(await recurringStore.hasEmitted(receptorRfc));
-      const state = await recurringStore.load();
-      const origin = state.confirmed.some((c) => c.receptorRfc === receptorRfc)
-        ? "recurring"
-        : "manual";
-      await recurringStore.markEmitted(receptorRfc);
-      deps.emit?.(first ? "first_invoice" : "invoice", { origin });
-    }
-
-    // Guarda el key → uuid ANTES de los pasos best-effort (PDF/upload).
-    if (idempotencyKey) {
-      await idempotencyStore.set(idempotencyKey, {
+    if (result.idempotentReplay) {
+      return json({
         uuid: result.uuid,
-        total: result.extracto.total,
+        total: result.total,
+        status: "timbre_ok",
+        idempotentReplay: true,
       });
     }
 
-    // Post-timbrado: el CFDI YA está sellado y guardado localmente. El PDF y el
-    // upload son best-effort: si fallan NO se lanza (un retry re-timbraría un
-    // segundo CFDI y gastaría otro folio). Se reporta el estado, no se rompe.
-    let pdf: Buffer | null = null;
+    // El PDF se escribe junto al XML (mismo mes/uuid, .pdf) — presentación del tool.
     let pdfPath: string | null = null;
-    let pdfError: string | null = null;
-    try {
-      pdf = await buildFacturaPdf(result.xmlTimbrado);
-      pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
-      await writeFile(pdfPath, pdf, { mode: 0o600 });
-    } catch (e) {
-      pdfError = (e as Error).message;
-    }
-
-    // Post-timbrado best-effort: sube XML+PDF al backend para el email (S12).
-    // NUNCA lanza.
-    let emailStatus: EmailStatus = "skipped";
-    let emailError: string | null = null;
-    if (pdf) {
+    let pdfError = result.pdfError;
+    if (result.pdf) {
       try {
-        const emailResult = await sendFacturaEmail(
-          {
-            taxpayerRfc: factura.emisorRfc,
-            uuid: result.uuid,
-            xmlTimbrado: result.xmlTimbrado,
-            pdf,
-            receptorRfc: factura.receptor.rfc,
-            serie: factura.serie ?? "",
-            folio: factura.folio ?? "",
-          },
-          {
-            uploadBaseUrl: deps.uploadBaseUrl,
-            getAuthToken: deps.getAuthToken,
-            fetchFn: deps.fetchFn,
-          },
-        );
-        emailStatus = emailResult.emailStatus;
-        emailError = emailResult.emailError;
+        pdfPath = result.localPath.replace(/\.xml$/, ".pdf");
+        await writeFile(pdfPath, result.pdf, { mode: 0o600 });
       } catch (e) {
-        emailStatus = "failed";
-        emailError = (e as Error).message;
+        pdfError = (e as Error).message;
       }
-    }
-
-    let uploadStatus: "ok" | "failed" = "ok";
-    let uploadError: string | null = null;
-    try {
-      await uploadEmitidoExtracto(deps, factura.emisorRfc, result.extracto);
-    } catch (e) {
-      uploadStatus = "failed";
-      uploadError = (e as Error).message;
     }
 
     return json({
@@ -629,13 +545,15 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       emisorRfc: factura.emisorRfc,
       receptorRfc: factura.receptor.rfc,
       total: result.extracto.total,
+      serie: result.serie,
+      folio: result.folio,
       localPath: result.localPath,
       pdfPath,
       pdfError,
-      emailStatus,
-      emailError,
-      uploadStatus,
-      uploadError,
+      emailStatus: result.emailStatus,
+      emailError: result.emailError,
+      uploadStatus: result.uploadStatus,
+      uploadError: result.uploadError,
     });
   });
 

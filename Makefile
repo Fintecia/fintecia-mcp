@@ -1,4 +1,4 @@
-.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene
+.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-emision-single-source
 
 # Local gate that replicates .github/workflows/ci.yml (node 22 + bun 1.4.5,
 # native — no CI runner container like the MVP). Run `make pre-push` before
@@ -91,10 +91,15 @@ pre-push: ## Full CI-equivalent gate before push (every PR job)
 	@echo "⏳ [pre-push] commit-hygiene (sin implementación interna en mensajes)..."
 	@$(MAKE) --no-print-directory test-commit-hygiene
 	@$(MAKE) --no-print-directory commit-hygiene
+	@echo "⏳ [pre-push] emision single-source..."
+	@$(MAKE) --no-print-directory check-emision-single-source
 	@echo "✅ pre-push: all MCP CI gates passed locally"
 
 commit-hygiene: ## Guard de higiene de commits públicos (sin implementación interna del backend)
 	@bash scripts/check-commit-hygiene.sh
+
+check-emision-single-source: ## Guard: la emisión manual reusa emitirFactura() (single source, sin re-implementar facturar())
+	@bash scripts/check-emision-single-source.sh
 
 test-commit-hygiene: ## Test del guard check-commit-hygiene (exit 0/1)
 	@bash scripts/test-commit-hygiene.sh

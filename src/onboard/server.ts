@@ -22,12 +22,11 @@ import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates, filterCandidates } from "../fin/clientCandidates.js";
 import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "../config.js";
-import type { AutoDownloadController } from "../handlers.js";
+import type { AutoDownloadController, TelemetryEmitter } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
-import { facturar, type FacturarInput } from "../sat/emision/facturar.js";
-import { buildFacturaPdf } from "../sat/emision/pdf.js";
-import { sendFacturaEmail, type EmailStatus } from "../sat/emision/email.js";
+import type { FacturarInput } from "../sat/emision/facturar.js";
+import { emitirFactura } from "../sat/emision/emitirFactura.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
@@ -839,6 +838,8 @@ export async function startOnboardServer(
   /** Puerto de escucha; default `readWebappPort()`. `0` = efímero (tests). */
   port?: number,
   ignoredCandidatesStore?: IgnoredCandidatesStore,
+  /** Telemetría first-party (first_invoice/invoice en la emisión). */
+  emit?: TelemetryEmitter,
 ): Promise<{ server: Server; url: string }> {
   // Carga la sesión persistida del keychain ANTES de servir (sobrevive reinicios
   // del MCP): si ya hay una sesión válida, el usuario no re-loguea al arrancar.
@@ -1462,90 +1463,50 @@ export async function startOnboardServer(
               typeof body.idempotencyKey === "string" && body.idempotencyKey.trim() !== ""
                 ? body.idempotencyKey.trim()
                 : undefined;
-            const idempotencyStore = new FileIdempotencyStore();
-
-            // Idempotencia: si el key ya fue usado, devuelve el resultado guardado.
-            if (idempotencyKey) {
-              const prior = await idempotencyStore.get(idempotencyKey);
-              if (prior) {
-                send(200, {
-                  ok: true,
-                  uuid: prior.uuid,
-                  total: prior.total,
-                  idempotentReplay: true,
-                });
-                return;
-              }
-            }
 
             const fielProvider = new KeychainFielProvider(store, keychain);
-            const result = await facturar(body, {
-              loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
-              stamp: makeStampViaBackend({
+            const result = await emitirFactura(body, idempotencyKey, {
+              facturarDeps: {
+                loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+                stamp: makeStampViaBackend({
+                  baseUrl: API_BASE_URL,
+                  taxpayerRfc: body.emisorRfc,
+                  getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+                }),
+                emitidosStore: new FileEmitidosStore(undefined, cifrado),
+              },
+              folioStore,
+              idempotencyStore: new FileIdempotencyStore(),
+              recurringStore: recurring,
+              emit,
+              backend: {
                 baseUrl: API_BASE_URL,
-                taxpayerRfc: body.emisorRfc,
                 getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
-              }),
-              emitidosStore: new FileEmitidosStore(undefined, cifrado),
+              },
             });
 
-            // Guarda el key → uuid ANTES de los pasos best-effort (PDF).
-            if (idempotencyKey) {
-              await idempotencyStore.set(idempotencyKey, {
+            if (result.idempotentReplay) {
+              send(200, {
+                ok: true,
                 uuid: result.uuid,
-                total: result.extracto.total,
+                total: result.total,
+                idempotentReplay: true,
               });
-            }
-
-            // El CFDI ya está timbrado. El PDF es best-effort: si falla NO se
-            // lanza (un retry re-timbraría); se reporta pdfError en el 200.
-            let pdf: Buffer | null = null;
-            let pdfBase64: string | null = null;
-            let pdfError: string | null = null;
-            try {
-              pdf = await buildFacturaPdf(result.xmlTimbrado);
-              pdfBase64 = pdf.toString("base64");
-            } catch (e) {
-              pdfError = (e as Error).message;
-            }
-
-            // Email post-timbrado: sube XML+PDF al backend (server-side Resend).
-            // Best-effort: NUNCA lanza.
-            let emailStatus: EmailStatus = "skipped";
-            let emailError: string | null = null;
-            if (pdf) {
-              try {
-                const emailResult = await sendFacturaEmail(
-                  {
-                    taxpayerRfc: body.emisorRfc,
-                    uuid: result.uuid,
-                    xmlTimbrado: result.xmlTimbrado,
-                    pdf,
-                    receptorRfc: body.receptor.rfc,
-                    serie: body.serie ?? "",
-                    folio: body.folio ?? "",
-                  },
-                  {
-                    uploadBaseUrl: API_BASE_URL,
-                    getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
-                  },
-                );
-                emailStatus = emailResult.emailStatus;
-                emailError = emailResult.emailError;
-              } catch (e) {
-                emailStatus = "failed";
-                emailError = (e as Error).message;
-              }
+              return;
             }
 
             send(200, {
               ok: true,
               uuid: result.uuid,
               total: result.extracto.total,
-              pdfBase64,
-              pdfError,
-              emailStatus,
-              emailError,
+              serie: result.serie,
+              folio: result.folio,
+              pdfBase64: result.pdf ? result.pdf.toString("base64") : null,
+              pdfError: result.pdfError,
+              emailStatus: result.emailStatus,
+              emailError: result.emailError,
+              uploadStatus: result.uploadStatus,
+              uploadError: result.uploadError,
             });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });

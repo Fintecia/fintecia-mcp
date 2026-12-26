@@ -111,6 +111,10 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
       cifradoBinario,
       (rfc) => triggerDownloadForRfc(deps, rfc),
       autoDownload,
+      undefined,
+      undefined,
+      undefined,
+      (event, data) => telemetry.emit(event, data),
     );
     return webappPromise;
   };
