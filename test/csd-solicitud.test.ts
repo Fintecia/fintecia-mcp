@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, test, expect } from "bun:test";
 import { generarCSD } from "../src/sat/csd-solicitud/generar.js";
 import { leerEfirmaCer } from "../src/sat/csd-solicitud/efirma.js";
-import { verificarRequerimiento } from "../src/sat/csd-solicitud/csr.js";
+import { crearRequerimiento, verificarRequerimiento } from "../src/sat/csd-solicitud/csr.js";
 import { descifrarLlavePrivada } from "../src/sat/csd-solicitud/pkcs8.js";
+import type { SubjectSAT } from "../src/sat/csd-solicitud/subject.js";
 
 const fixture = (nombre: string) =>
   new Uint8Array(readFileSync(new URL(`fixtures/csd/${nombre}`, import.meta.url)));
@@ -67,5 +68,37 @@ describe("generarCSD", () => {
 
   test("rechaza una contraseña del CSD demasiado corta", async () => {
     await expect(generarCSD({ ...FISICA, contrasena: "corta" })).rejects.toThrow(/contraseña/i);
+  });
+
+  test("rechaza una contraseña del CSD con ñ o acentos (no-ASCII)", async () => {
+    await expect(generarCSD({ ...FISICA, contrasena: "clave con ñ 42" })).rejects.toThrow(/ñ ni acentos/i);
+  });
+});
+
+describe("crearRequerimiento (limitaciones del trámite)", () => {
+  const subjectBase: SubjectSAT = {
+    uniqueIdentifier: "CACX7605101P8",
+    serialNumber: "XEXX010101HNEXXXA4",
+    atributoNombre: "CN",
+    nombre: "MARIA PRUEBA NANDU",
+    sucursal: "Matriz",
+  };
+
+  test("rechaza un RFC con Ñ", async () => {
+    await expect(
+      crearRequerimiento(
+        { ...subjectBase, uniqueIdentifier: "ÑACX7605101P8" },
+        {} as unknown as CryptoKeyPair,
+      ),
+    ).rejects.toThrow(/no lo soporta/);
+  });
+
+  test("rechaza un RFC con &", async () => {
+    await expect(
+      crearRequerimiento(
+        { ...subjectBase, uniqueIdentifier: "&ACX7605101P8" },
+        {} as unknown as CryptoKeyPair,
+      ),
+    ).rejects.toThrow(/no lo soporta/);
   });
 });

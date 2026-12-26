@@ -259,6 +259,10 @@ export default function IdentidadScreen() {
       setError('Elige una e-firma, escribe la sucursal y la contraseña del CSD.');
       return;
     }
+    if (/[Ññ&]/.test(genRfc)) {
+      setError('El RFC contiene Ñ o &, que el requerimiento del SAT no admite. Por ahora no podemos generar la solicitud.');
+      return;
+    }
     setGenLoading(true);
     setError(null);
     setGenResult(null);
@@ -477,6 +481,10 @@ export default function IdentidadScreen() {
             Crea la solicitud de Certificado de Sello Digital desde tu e-firma (sin Java/Certifica).
             Descarga el .sdg, súbelo a CertiSAT Web y, cuando llegue el .cer (~24 h), cárgalo acá abajo.
           </Text>
+          <Text variant="muted" className="mt-1 text-xs leading-relaxed">
+            Limitaciones del trámite: la contraseña nueva debe ser ASCII (sin ñ ni acentos) y
+            todavía no soportamos RFC con Ñ o &amp;.
+          </Text>
           <View className="mt-3 gap-3">
             {efirmas.filter((e) => e.tipo === 'fiel').length === 0 ? (
               <Text variant="muted" className="text-xs">No hay e-firma configurada. Conéctala en el onboarding.</Text>
@@ -498,9 +506,20 @@ export default function IdentidadScreen() {
                   ))}
               </View>
             )}
+            {genRfc && /[Ññ&]/.test(genRfc) ? (
+              <Text variant="small" className="rounded-lg bg-destructive/10 p-3 text-destructive">
+                Tu RFC contiene Ñ o &amp;, que el requerimiento del SAT no admite (PrintableString).
+                Por ahora no podemos generar la solicitud para este contribuyente.
+              </Text>
+            ) : null}
             <Input value={genSucursal} onChangeText={setGenSucursal} placeholder="Sucursal o unidad (ej. Matriz)" />
-            <PasswordField value={genPassword} onChange={setGenPassword} placeholder="Contraseña NUEVA del CSD" />
-            <Button loading={genLoading} onPress={submitGenerar} textClassName="text-sm font-semibold">
+            <PasswordField value={genPassword} onChange={setGenPassword} placeholder="Contraseña NUEVA del CSD (ASCII)" />
+            <Button
+              loading={genLoading}
+              disabled={!!genRfc && /[Ññ&]/.test(genRfc)}
+              onPress={submitGenerar}
+              textClassName="text-sm font-semibold"
+            >
               Generar solicitud
             </Button>
             {genResult ? (
