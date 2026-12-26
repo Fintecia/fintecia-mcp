@@ -1,12 +1,12 @@
 /**
- * Client for the Fintecia upload endpoint. The MCP uploads the ZIP it
- * downloaded from the SAT (DescargaMasiva) as base64 — the backend reuses its
- * own ingest path (`ingestZipBuffer`, same as the web app's `processCfdiZip`).
- * No XML extraction happens in this client.
+ * Client for the Fintecia upload endpoint. The MCP uploads the accounting
+ * EXTRACTO batch (S3), NOT the raw ZIP: the local MCP parses the CFDI XML and
+ * derives the extracto, so the signature fields (`selloCFD`/`selloSAT`/
+ * `noCertificadoSAT`/`rfcProvCertif`/`fechaTimbrado`) never leave the machine.
  *
  *   POST /api/v1/mcp/cfdi/upload
  *   Authorization: Bearer <idToken>
- *   body: { taxpayerRfc, zipBase64 }
+ *   body: { taxpayerRfc, cfdis:[extracto, ...] }
  *   response: { accepted, rejected:[{folioFiscal,reason}], totalFiles, duplicates, ignored }
  */
 
@@ -21,11 +21,6 @@ export interface UploadResponse {
   totalFiles?: number;
   duplicates?: number;
   ignored?: number;
-}
-
-export interface UploadZip {
-  taxpayerRfc: string;
-  zipBase64: string;
 }
 
 /** Lote de extractos contables (S3) que el backend ingiere vía `cfdiToEntry`. */
@@ -49,24 +44,6 @@ export class UploadClient {
   private fetch(input: string, init?: RequestInit): Promise<Response> {
     const fn = this.config.fetchFn ?? fetch;
     return fn(input, init);
-  }
-
-  async upload(zip: UploadZip): Promise<UploadResponse> {
-    const res = await this.fetch(
-      `${this.config.baseUrl}/api/v1/mcp/cfdi/upload`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${this.config.idToken}`,
-        },
-        body: JSON.stringify(zip),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(`upload failed: ${res.status}`);
-    }
-    return parseUploadResponse(await res.json());
   }
 
   /**
