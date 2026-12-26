@@ -16,13 +16,13 @@ const CFG = {
   idToken: "id-token",
 };
 
-const zip = {
+const extractos = {
   taxpayerRfc: "AAA010101AAA",
-  zipBase64: "UEsDBAoAAAAA",
+  cfdis: [{ uuid: "uuid-1", total: 100 }],
 };
 
 describe("UploadClient", () => {
-  test("posts the zip (base64) to the upload endpoint with a bearer token", async () => {
+  test("posts the extracto batch to the upload endpoint with a bearer token", async () => {
     let url = "";
     let headers: Record<string, string> = {};
     let body: unknown;
@@ -36,11 +36,11 @@ describe("UploadClient", () => {
       }),
     });
 
-    const r = await client.upload(zip);
+    const r = await client.uploadExtractos(extractos);
     expect(url).toBe(`${CFG.baseUrl}/api/v1/mcp/cfdi/upload`);
     expect(headers["authorization"]).toBe("Bearer id-token");
     expect(headers["content-type"]).toBe("application/json");
-    expect(body).toEqual(zip);
+    expect(body).toEqual(extractos);
     expect(r.accepted).toBe(1);
     expect(r.totalFiles).toBe(3);
   });
@@ -50,26 +50,7 @@ describe("UploadClient", () => {
       ...CFG,
       fetchFn: mockFetch(() => new Response("nope", { status: 401 })),
     });
-    await expect(client.upload(zip)).rejects.toThrow(/401/);
-  });
-
-  test("uploadExtractos posts {taxpayerRfc, cfdis} (formato de extracto)", async () => {
-    let body: unknown;
-    const client = new UploadClient({
-      ...CFG,
-      fetchFn: mockFetch((input, init) => {
-        body = JSON.parse(String(init?.body));
-        return jsonResponse({ accepted: 1, rejected: [] });
-      }),
-    });
-
-    const extractos = {
-      taxpayerRfc: "AAA010101AAA",
-      cfdis: [{ uuid: "uuid-1", total: 100 }],
-    };
-    const r = await client.uploadExtractos(extractos);
-    expect(body).toEqual(extractos);
-    expect(r.accepted).toBe(1);
+    await expect(client.uploadExtractos(extractos)).rejects.toThrow(/401/);
   });
 
   test("rejects a malformed response shape", async () => {
@@ -77,7 +58,7 @@ describe("UploadClient", () => {
       ...CFG,
       fetchFn: mockFetch(() => jsonResponse({ accepted: "1", rejected: [] })),
     });
-    await expect(client.upload(zip)).rejects.toThrow(/accepted/);
+    await expect(client.uploadExtractos(extractos)).rejects.toThrow(/accepted/);
   });
 });
 

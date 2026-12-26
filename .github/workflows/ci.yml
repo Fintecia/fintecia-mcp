@@ -86,6 +86,24 @@ jobs:
       - name: Single-source guard self-test
         run: bash scripts/test-single-source.sh
 
+      - name: Tool↔handler guard
+        run: bash scripts/check-tool-handlers.sh
+
+      - name: Tool↔handler guard self-test
+        run: bash scripts/test-tool-handlers.sh
+
+      - name: Upload contract guard
+        run: bash scripts/check-upload-contract.sh
+
+      - name: Upload contract guard self-test
+        run: bash scripts/test-upload-contract.sh
+
+      - name: Telemetry PII guard
+        run: bash scripts/check-telemetry-pii.sh
+
+      - name: Telemetry PII guard self-test
+        run: bash scripts/test-telemetry-pii.sh
+
   # A release tag MUST point to a commit already merged to main. Cheap local
   # check (no API call): fail if the tag commit is not an ancestor of main.
   verify-tag-on-main:

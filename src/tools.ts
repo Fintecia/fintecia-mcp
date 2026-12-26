@@ -416,4 +416,18 @@ export const TOOLS: ToolDef[] = [
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true },
   },
+  {
+    name: "fintecia_auto_download",
+    description:
+      "Control the automatic SAT CFDI download: trigger a download now, read the " +
+      "last-run status, enable/disable it per RFC, or set the global frequency in " +
+      "hours. Without arguments it returns the current settings.",
+    inputSchema: z.object({
+      action: z.enum(["run-now", "status"]).optional().describe("run-now triggers a download; status reads the last-run state."),
+      rfc: z.string().optional().describe("RFC to enable/disable (used together with enabled)."),
+      enabled: z.boolean().optional().describe("Enable/disable the automatic download for rfc."),
+      frequencyHours: z.number().int().positive().optional().describe("Global download frequency in hours."),
+    }),
+    annotations: { destructiveHint: true },
+  },
 ];
