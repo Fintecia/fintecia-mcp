@@ -34,6 +34,16 @@ La webapp local puede actualizarse sin reinstalar el binario: el MCP descarga un
 - El chequeo es **fire-and-forget** (nunca bloquea el arranque) y se repite a lo sumo una vez por día.
 - Se puede desactivar con `FINTECIA_OTA=off`.
 
+### Auto-actualización del binario
+
+El binario standalone también se auto-actualiza (a lo sumo una vez por día). Integridad no negociable:
+
+- La versión y el asset se leen del release de GitHub por **HTTPS**.
+- El `sha256` del binario descargado se verifica contra el **`digest`** que GitHub publica por asset. Si no coincide, se descarta y queda el binario actual.
+- El reemplazo deja un respaldo `.old` retenido: el binario actual se renombra a `.old` y, si el renombrado del nuevo falla, se restaura. En éxito el `.old` se conserva para recuperación manual (si un release roto no arrancara, podés restaurar la versión anterior renombrando `.old` a mano).
+- **No se reinicia solo**: aplicás la actualización al reiniciar el proceso (un restart cortaría la conexión stdio del agente).
+- Se desactiva con `FINTECIA_UPDATE_CHECK=off`.
+
 ## Reportar una vulnerabilidad
 
 Si encuentras un problema de seguridad, **no abras un issue público**. Escríbenos a **security@evoluciondigital.mx** con los detalles. Te respondemos y coordinamos la divulgación responsable.

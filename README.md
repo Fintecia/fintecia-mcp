@@ -57,6 +57,11 @@ No hace falta instalar Node ni npm. Mové el binario a una carpeta que esté en 
 `PATH` (o agregá su ubicación al `PATH`) y registralo en tu cliente MCP como
 `fintecia-mcp`.
 
+El binario **se auto-actualiza**: al arrancar (a lo sumo una vez por día) chequea
+si hay una versión más nueva en las Releases, la descarga, verifica su integridad
+(`sha256` contra el digest que publica GitHub) y la instala en su lugar. Aplicás
+la actualización al reiniciar. Se desactiva con `FINTECIA_UPDATE_CHECK=off`.
+
 **Acceso directo en el escritorio (Windows):**
 
 La webapp local arranca sola al correr el ejecutable (se sirve en
