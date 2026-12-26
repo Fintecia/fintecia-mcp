@@ -58,6 +58,7 @@ import {
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
 import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "./fin/ignoredCandidates.js";
+import { recurringAction, type RecurringAction } from "./fin/recurringAction.js";
 import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
 import { runAutoEmit } from "./fin/autoEmitRun.js";
 
@@ -415,26 +416,24 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("fintecia_facturas_recurrentes", async (input) => {
     const taxpayerRfc = String(input.taxpayerRfc ?? "");
     const action = String(input.action ?? "list");
-    if (action === "confirm") {
-      const receptorRfc = String(input.receptorRfc ?? "").toUpperCase();
-      const state = await recurringStore.confirm({
-        receptorRfc,
-        emisorRfc: String(input.taxpayerRfc ?? "").toUpperCase(),
-        intervalDays: Number(input.intervalDays ?? 0),
-        averageAmount: Number(input.averageAmount ?? 0),
-        lastDate: String(input.lastDate ?? ""),
-        confirmedAt: new Date().toISOString(),
-        prefill: input.prefill as RecurringInvoicePrefill | undefined,
-        autoEmit: input.autoEmit === true,
-      });
-      return json({ ok: true, confirmed: state.confirmed });
+    if (action === "list") {
+      return json(await readClient.read("/api/v1/mcp/recurring-invoices", taxpayerRfc));
     }
+    // confirm | ignore | toggle-autoEmit | edit → orquestación compartida.
+    const state = await recurringAction(recurringStore, {
+      action: action as RecurringAction,
+      receptorRfc: String(input.receptorRfc ?? ""),
+      emisorRfc: String(input.taxpayerRfc ?? ""),
+      intervalDays: Number(input.intervalDays ?? 0),
+      averageAmount: Number(input.averageAmount ?? 0),
+      lastDate: String(input.lastDate ?? ""),
+      prefill: input.prefill as RecurringInvoicePrefill | undefined,
+      autoEmit: input.autoEmit === true,
+    });
     if (action === "ignore") {
-      const receptorRfc = String(input.receptorRfc ?? "").toUpperCase();
-      const state = await recurringStore.ignore(receptorRfc);
       return json({ ok: true, ignored: state.ignored });
     }
-    return json(await readClient.read("/api/v1/mcp/recurring-invoices", taxpayerRfc));
+    return json({ ok: true, confirmed: state.confirmed });
   });
 
   handlers.set("fintecia_auto_download", async (input) => {
