@@ -81,4 +81,11 @@ describe("recurringAction (orquestación compartida)", () => {
       recurringAction(store, { action: "edit", receptorRfc: RFC, averageAmount: 1 }),
     ).rejects.toThrow(RecurringNotFoundError);
   });
+
+  it("una acción desconocida lanza un error tipado (no devuelve undefined)", async () => {
+    await expect(
+      // @ts-expect-error acción fuera de la unión, a propósito
+      recurringAction(store, { action: "borrar", receptorRfc: RFC }),
+    ).rejects.toThrow(/acción recurrente no soportada/);
+  });
 });

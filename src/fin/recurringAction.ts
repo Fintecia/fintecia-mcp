@@ -76,5 +76,11 @@ export async function recurringAction(
         averageAmount: Number.isFinite(amount) ? amount : existing.averageAmount,
       });
     }
+
+    // Sin default, una acción desconocida devolvía `undefined` en runtime y el
+    // caller (tool) rompía con TypeError al leer `state.confirmed`. Fallar con
+    // un error tipado es el contrato: los callers validan ANTES de llamar.
+    default:
+      throw new Error(`acción recurrente no soportada: ${String(input.action)}`);
   }
 }

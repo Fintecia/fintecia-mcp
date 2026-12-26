@@ -416,7 +416,11 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("fintecia_facturas_recurrentes", async (input) => {
     const taxpayerRfc = String(input.taxpayerRfc ?? "");
     const action = String(input.action ?? "list");
-    if (action === "list") {
+    // Acción desconocida (typo, mayúsculas, "list ") → fall through al listado,
+    // como en el baseline (antes de extraer recurringAction). Solo las acciones
+    // conocidas despachan a la orquestación compartida.
+    const known: RecurringAction[] = ["confirm", "ignore", "toggle-autoEmit", "edit"];
+    if (action === "list" || !known.includes(action as RecurringAction)) {
       return json(await readClient.read("/api/v1/mcp/recurring-invoices", taxpayerRfc));
     }
     // confirm | ignore | toggle-autoEmit | edit → orquestación compartida.
