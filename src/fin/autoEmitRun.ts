@@ -115,7 +115,7 @@ export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
         uuid: result.uuid,
         total: result.extracto.total,
       });
-      deps.notify?.("invoice", { origin: "auto", uuid: result.uuid });
+      deps.notify?.("invoice_issued", { origin: "auto", is_new_receptor: false, uuid: result.uuid });
       results.push({ receptorRfc: rec.receptorRfc, status: "emitted", uuid: result.uuid });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

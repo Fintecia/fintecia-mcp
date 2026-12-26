@@ -1021,9 +1021,13 @@ export async function startOnboardServer(
             const key = decodeFileForFiel(keyB64, 'key');
             const info = credTipo === "csd" ? inspectCsd(cer, key, password) : inspectFiel(cer, key, password).info;
             await store.store({ rfc: info.rfc, tipo: credTipo, certPem: info.pem, keyPem: key });
-            // Activation telemetry: the credencial was validated (Autentica analog)
-            // and stored — emit fiel_loaded exactly once per successful load.
-            onFielLoaded();
+            // Activation telemetry: credencial validada (Autentica analog) y
+            // guardada. Tipo-aware: fiel_configured (e-firma) o csd_configured (CSD).
+            if (credTipo === "csd") {
+              emit?.("csd_configured");
+            } else {
+              onFielLoaded();
+            }
             // Vincular el taxpayer en el backend (best-effort) para que las
             // features (gastos, deducciones, recordatorios) encuentren el
             // registro. Un fallo acá no bloquea el alta de la e-firma.
@@ -1137,6 +1141,8 @@ export async function startOnboardServer(
               // La contraseña del CSD se guarda en el keychain (para completar el
               // CSD con el .cer más tarde, sin re-preguntarla).
               await saveFielPassword(keychain, rfc, contrasena, "csd");
+              // Telemetry: la solicitud de CSD (.sdg) se generó (noun_verb #264).
+              emit?.("sdg_generated");
               return {
                 sdgBase64: Buffer.from(archivos.sdg).toString("base64"),
                 nombreSdg: archivos.nombreSdg,
@@ -1199,6 +1205,8 @@ export async function startOnboardServer(
               return;
             }
             await store.completeCsd(rfcUpper, info.pem);
+            // Telemetry: el CSD quedó completo (.cer validado y guardado).
+            emit?.("csd_configured");
             send(200, { ok: true, rfc: info.rfc, razonSocial: info.razonSocial, validTo: info.validTo });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
@@ -1223,6 +1231,9 @@ export async function startOnboardServer(
             });
             const data = await upstream.json();
             send(upstream.status, data);
+            if (upstream.status >= 200 && upstream.status < 300) {
+              emit?.("client_created");
+            }
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
           }

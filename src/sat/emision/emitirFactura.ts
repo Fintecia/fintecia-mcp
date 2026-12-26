@@ -4,7 +4,7 @@
  * UN solo flujo post-timbrado, compartido por el tool `cfdi_emitir` (agente) y
  * el endpoint `/api/emitir` (webapp). Antes estaba DUPLICADO en ambos entry
  * points y derivó en silencio: folio/serie vacío en la webapp, evento
- * `first_invoice` ausente y extracto contable sin subir. Acá vive UNA vez, en
+ * `invoice_issued` ausente y extracto contable sin subir. Acá vive UNA vez, en
  * el orden del Anexo 20:
  *   folio → idempotencia → facturar → evento → idempotencia-set → PDF →
  *   email → upload del extracto.
@@ -45,7 +45,7 @@ export interface EmitirFacturaDeps {
   folioStore: FolioStore;
   idempotencyStore: IdempotencyStore;
   recurringStore: RecurringStore;
-  /** Telemetría first_invoice/invoice (opcional; ausente en tests). */
+  /** Telemetría invoice_issued (opcional; ausente en tests). */
   emit?: (event: string, data?: Record<string, unknown>) => void;
   /** Transporte backend para email + upload del extracto. */
   backend: EmitirBackendDeps;
@@ -101,7 +101,8 @@ export async function emitirFactura(
     });
   }
 
-  // 5. Evento first_invoice vs invoice (FEP #246) + origin manual/recurring.
+  // 5. Evento invoice_issued (noun_verb, #264) + origin manual/recurring +
+  // is_new_receptor (first-vs-recurring como atributo, no como evento).
   {
     const receptorRfc = factura.receptor.rfc;
     const first = !(await deps.recurringStore.hasEmitted(receptorRfc));
@@ -110,7 +111,7 @@ export async function emitirFactura(
       ? "recurring"
       : "manual";
     await deps.recurringStore.markEmitted(receptorRfc);
-    deps.emit?.(first ? "first_invoice" : "invoice", { origin });
+    deps.emit?.("invoice_issued", { origin, is_new_receptor: first });
   }
 
   // 6. PDF (best-effort): el CFDI YA está timbrado, un fallo NO lanza.

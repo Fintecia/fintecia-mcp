@@ -822,13 +822,13 @@ async function runDownloadJob(
     all.push(...zips);
   }
 
-  // Activation telemetry: the SAT download phase finished. `first_use_completed`
-  // is the PQL / aha proxy ("uso sin entrega") — the agent completed a download
-  // with the locally-configured e-firma (never delivered). The "first" qualifier
-  // is a backend/BigQuery aggregation (first occurrence per install-id), since
-  // the stateless MCP cannot know about prior sessions. See flujo-adquisicion §2.
+  // Activation telemetry: the SAT download phase finished. `cfdi_downloaded` is
+  // the PQL / aha proxy — the agent completed a download with the
+  // locally-configured e-firma (never delivered). The "first" qualifier is a
+  // backend/BigQuery aggregation (first occurrence per install-id), since the
+  // stateless MCP cannot know about prior sessions. See flujo-adquisicion §2.
   deps.emit?.("download_completed", { jobId: job.jobId, packages: all.length });
-  deps.emit?.("first_use_completed", { jobId: job.jobId });
+  deps.emit?.("cfdi_downloaded", { jobId: job.jobId });
 
   // No packages → nothing to upload; complete the job as an empty result.
   if (all.length === 0) {
