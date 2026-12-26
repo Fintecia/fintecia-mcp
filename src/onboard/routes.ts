@@ -22,6 +22,8 @@ import {
   type RecurringActionInput,
 } from "../fin/recurringAction.js";
 import type { RecurringState } from "../fin/recurringStore.js";
+import { ErrorCampo } from "../sat/csd-solicitud/generar.js";
+import { SinEfirmaError } from "../sat/csd-solicitud/solicitud.js";
 
 /** Resultado HTTP uniforme de un handler. */
 export interface RouteResult {
@@ -135,5 +137,50 @@ export async function recurringActionRoute(
       return { status: 400, body: { ok: false, error: err.message } };
     }
     return { status: 500, body: { ok: false, error: (err as Error).message } };
+  }
+}
+
+/** Dependencias inyectadas de `csdSolicitudRoute`. */
+export interface CsdSolicitudRouteDeps {
+  readBody: () => Promise<string>;
+  /** Genera el CSD, guarda la .key pendiente y devuelve el .sdg (el server lo arma). */
+  generar: (
+    rfc: string,
+    sucursal: string,
+    contrasena: string,
+  ) => Promise<{ sdgBase64: string; nombreSdg: string; keyGuardada: boolean }>;
+}
+
+/**
+ * Ruta `POST /csd-solicitud`: genera la solicitud de CSD (.sdg) desde la e-firma
+ * local. Valida el body (400), mapea e-firma ausente a 404, errores de campo a
+ * 400 y el resto a 500 opaco. Devuelve el .sdg en base64 (la .key se guardó local).
+ */
+export async function csdSolicitudRoute(deps: CsdSolicitudRouteDeps): Promise<RouteResult> {
+  let body: { rfc?: unknown; sucursal?: unknown; contrasena?: unknown };
+  try {
+    body = JSON.parse(await deps.readBody()) as typeof body;
+  } catch {
+    return { status: 400, body: { ok: false, error: "invalid body" } };
+  }
+
+  const rfc = typeof body.rfc === "string" ? body.rfc.trim().toUpperCase() : "";
+  const sucursal = typeof body.sucursal === "string" ? body.sucursal.trim() : "";
+  const contrasena = typeof body.contrasena === "string" ? body.contrasena : "";
+  if (!rfc || !sucursal || !contrasena) {
+    return { status: 400, body: { ok: false, error: "faltan rfc, sucursal o contrasena" } };
+  }
+
+  try {
+    const result = await deps.generar(rfc, sucursal, contrasena);
+    return { status: 200, body: { ok: true, ...result } };
+  } catch (err) {
+    if (err instanceof SinEfirmaError) {
+      return { status: 404, body: { ok: false, error: err.message } };
+    }
+    if (err instanceof ErrorCampo) {
+      return { status: 400, body: { ok: false, error: err.message } };
+    }
+    return { status: 500, body: { ok: false, error: "no se pudo generar la solicitud de CSD" } };
   }
 }

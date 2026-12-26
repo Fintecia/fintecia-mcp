@@ -77,6 +77,7 @@ export function createRuntime(options: CreateServerOptions = {}): Runtime {
 
   const deps: HandlerDeps = {
     fielProvider,
+    fielStore,
     uploadBaseUrl: API_BASE_URL,
     getAuthToken: async () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
     emit: (event, data) => telemetry.emit(event, data),

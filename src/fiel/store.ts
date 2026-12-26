@@ -27,6 +27,16 @@ export interface FielStore {
   load(rfc: string, tipo?: CredencialTipo): Promise<FielCredentials | null>;
   list(): Promise<string[]>; // stored RFCs (multi-taxpayer)
   remove(rfc: string, tipo?: CredencialTipo): Promise<void>;
+  /** Guarda la .key del CSD generado (pendiente de .cer). */
+  storeCsdKey(rfc: string, keyPem: string): Promise<void>;
+  /** Devuelve la .key pendiente del CSD (si hay), o null. */
+  loadCsdKey(rfc: string): Promise<string | null>;
+  /** RFCs con una .key de CSD pendiente (sin .cer todavía). */
+  listPendingCsd(): Promise<string[]>;
+  /** true si hay una .key de CSD guardada sin .cer (CSD pendiente de completar). */
+  hasPendingCsd(rfc: string): Promise<boolean>;
+  /** Escribe el .cer del CSD junto a la .key ya guardada (completa el CSD). */
+  completeCsd(rfc: string, certPem: string): Promise<void>;
 }
 
 function sanitizeRfc(rfc: string): string {
@@ -98,6 +108,58 @@ export class FileFielStore implements FielStore {
       if (remaining.length === 0) await fs.rmdir(dir);
     } catch {
       // dir inexistente → ya estaba limpio.
+    }
+  }
+
+  async storeCsdKey(rfc: string, keyPem: string): Promise<void> {
+    const dir = this.dirFor(rfc);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, keyFile("csd")), keyPem, { mode: 0o600 });
+  }
+
+  async loadCsdKey(rfc: string): Promise<string | null> {
+    const dir = this.dirFor(rfc);
+    try {
+      return await fs.readFile(path.join(dir, keyFile("csd")), "utf8");
+    } catch {
+      return null;
+    }
+  }
+
+  async listPendingCsd(): Promise<string[]> {
+    try {
+      const entries = await fs.readdir(this.baseDir, { withFileTypes: true });
+      const pendientes: string[] = [];
+      for (const e of entries) {
+        if (!e.isDirectory() || !/^[A-ZÑ&0-9]{12,13}$/.test(e.name)) continue;
+        const hasKey = await this.exists(path.join(this.baseDir, e.name, keyFile("csd")));
+        const hasCert = await this.exists(path.join(this.baseDir, e.name, certFile("csd")));
+        if (hasKey && !hasCert) pendientes.push(e.name);
+      }
+      return pendientes.sort();
+    } catch {
+      return [];
+    }
+  }
+
+  async hasPendingCsd(rfc: string): Promise<boolean> {
+    const dir = this.dirFor(rfc);
+    const hasKey = await this.exists(path.join(dir, keyFile("csd")));
+    const hasCert = await this.exists(path.join(dir, certFile("csd")));
+    return hasKey && !hasCert;
+  }
+
+  async completeCsd(rfc: string, certPem: string): Promise<void> {
+    const dir = this.dirFor(rfc);
+    await fs.writeFile(path.join(dir, certFile("csd")), certPem, { mode: 0o600 });
+  }
+
+  private async exists(p: string): Promise<boolean> {
+    try {
+      await fs.access(p);
+      return true;
+    } catch {
+      return false;
     }
   }
 }

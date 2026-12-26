@@ -50,7 +50,9 @@ import {
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
-import { premiumUnlockRoute, remindersRoute, recurringActionRoute } from "./routes.js";
+import { premiumUnlockRoute, remindersRoute, recurringActionRoute, csdSolicitudRoute } from "./routes.js";
+import { solicitudCsd } from "../sat/csd-solicitud/solicitud.js";
+import { derToPem } from "../sat/csd-solicitud/pem.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -1109,6 +1111,95 @@ export async function startOnboardServer(
               keychainError = (err as Error).message;
             }
             send(200, { ok: true, rfc: info.rfc, passwordPersisted, keychainError });
+          } catch (err) {
+            send(400, { ok: false, error: (err as Error).message });
+          }
+          return;
+        }
+
+        // Genera la solicitud de CSD (.sdg) desde la e-firma local: guarda la .key
+        // como CSD pendiente y devuelve el .sdg (base64) para subirlo a CertiSAT.
+        if (req.method === "POST" && req.url === "/csd-solicitud") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          const fielProvider = new KeychainFielProvider(store, keychain);
+          const result = await csdSolicitudRoute({
+            readBody: () => readBody(req),
+            generar: async (rfc, sucursal, contrasena) => {
+              const archivos = await solicitudCsd(
+                { rfc, sucursal, contrasena },
+                { loadFiel: (r, tipo) => fielProvider.load(r, tipo) },
+              );
+              // La .key (privada) se guarda local como CSD pendiente; NUNCA se expone.
+              await store.storeCsdKey(rfc, derToPem(archivos.key, "ENCRYPTED PRIVATE KEY"));
+              // La contraseña del CSD se guarda en el keychain (para completar el
+              // CSD con el .cer más tarde, sin re-preguntarla).
+              await saveFielPassword(keychain, rfc, contrasena, "csd");
+              return {
+                sdgBase64: Buffer.from(archivos.sdg).toString("base64"),
+                nombreSdg: archivos.nombreSdg,
+                keyGuardada: true,
+              };
+            },
+          });
+          send(result.status, result.body);
+          return;
+        }
+
+        // Lista los RFCs con un CSD pendiente (la .key guardada, sin .cer).
+        if (req.method === "GET" && req.url === "/csd-pendientes") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            send(200, { ok: true, rfcs: await store.listPendingCsd() });
+          } catch {
+            send(500, { ok: false, error: "no se pudieron listar los CSD pendientes" });
+          }
+          return;
+        }
+
+        // Completa el CSD pendiente: valida el .cer contra la .key ya guardada y
+        // lo escribe. El usuario solo sube el .cer (la .key nunca se re-pide).
+        if (req.method === "POST" && req.url === "/csd-completar") {
+          if (!session.idToken) {
+            send(401, { ok: false, error: "inicia sesión primero (Google)" });
+            return;
+          }
+          try {
+            const { rfc, cerB64 } = JSON.parse(await readBody(req)) as {
+              rfc?: unknown;
+              cerB64?: unknown;
+            };
+            const rfcUpper = typeof rfc === "string" ? rfc.trim().toUpperCase() : "";
+            if (!rfcUpper || typeof cerB64 !== "string" || !cerB64) {
+              send(400, { ok: false, error: "faltan rfc o cerB64" });
+              return;
+            }
+            const keyPem = await store.loadCsdKey(rfcUpper);
+            if (!keyPem) {
+              send(404, { ok: false, error: `No hay un CSD pendiente para el RFC ${rfcUpper}` });
+              return;
+            }
+            const password = await keychain.get(fielKeychainKey(rfcUpper, "csd"));
+            if (password === null) {
+              send(400, {
+                ok: false,
+                error: "No está la contraseña del CSD en el keyring; genera la solicitud de nuevo.",
+              });
+              return;
+            }
+            const cer = decodeFileForFiel(cerB64, "cert");
+            const info = inspectCsd(cer, keyPem, password);
+            if (info.rfc !== rfcUpper) {
+              send(400, { ok: false, error: `El .cer es del RFC ${info.rfc}, no de ${rfcUpper}.` });
+              return;
+            }
+            await store.completeCsd(rfcUpper, info.pem);
+            send(200, { ok: true, rfc: info.rfc, razonSocial: info.razonSocial, validTo: info.validTo });
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }

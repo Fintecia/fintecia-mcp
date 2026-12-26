@@ -16,6 +16,22 @@ function toRawBase64(b64: string): string {
   return idx >= 0 ? b64.slice(idx + 1) : b64;
 }
 
+/** Descarga un binario base64 (web: anchor con data URL; nativo: cache + preview). */
+async function downloadBase64(b64: string, filename: string): Promise<void> {
+  if (typeof document !== 'undefined') {
+    const a = document.createElement('a');
+    a.href = `data:application/octet-stream;base64,${b64}`;
+    a.download = filename;
+    a.click();
+    return;
+  }
+  const { EncodingType, File, Paths } = await import('expo-file-system');
+  const file = new File(Paths.cache, filename);
+  file.create({ overwrite: true, intermediates: true });
+  await file.write(b64, { encoding: EncodingType.Base64 });
+  await file.preview({ mimeType: 'application/octet-stream', title: filename });
+}
+
 function PasswordField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   const [show, setShow] = useState(false);
   return (
@@ -80,6 +96,20 @@ export default function IdentidadScreen() {
   const [csdKeyName, setCsdKeyName] = useState<string | null>(null);
   const [csdPassword, setCsdPassword] = useState('');
   const [csdSaving, setCsdSaving] = useState(false);
+
+  // Generar solicitud de CSD (.sdg) desde la e-firma local.
+  const [genRfc, setGenRfc] = useState<string | null>(null);
+  const [genSucursal, setGenSucursal] = useState('');
+  const [genPassword, setGenPassword] = useState('');
+  const [genLoading, setGenLoading] = useState(false);
+  const [genResult, setGenResult] = useState<{ nombreSdg: string } | null>(null);
+
+  // Completar CSD (subir el .cer cuando el SAT lo emite).
+  const [pendientes, setPendientes] = useState<string[]>([]);
+  const [completeRfc, setCompleteRfc] = useState<string | null>(null);
+  const [cerB64, setCerB64] = useState<string | null>(null);
+  const [cerName, setCerName] = useState<string | null>(null);
+  const [completing, setCompleting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -205,6 +235,97 @@ export default function IdentidadScreen() {
       setError(`No se pudo eliminar: ${(e as Error).message}`);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const loadPendientes = useCallback(async () => {
+    try {
+      const res = await fetch('/csd-pendientes');
+      const body = (await res.json()) as { rfcs?: string[] };
+      setPendientes(body.rfcs ?? []);
+    } catch {
+      // sin red → no se listan pendientes; no es crítico.
+    }
+  }, []);
+
+  useEffect(() => {
+    // Fetch inicial al montar (mismo patrón que load()).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadPendientes();
+  }, [loadPendientes]);
+
+  const submitGenerar = async () => {
+    if (!genRfc || !genSucursal.trim() || !genPassword) {
+      setError('Elige una e-firma, escribe la sucursal y la contraseña del CSD.');
+      return;
+    }
+    if (/[Ññ&]/.test(genRfc)) {
+      setError('El RFC contiene Ñ o &, que el requerimiento del SAT no admite. Por ahora no podemos generar la solicitud.');
+      return;
+    }
+    setGenLoading(true);
+    setError(null);
+    setGenResult(null);
+    try {
+      const res = await fetch('/csd-solicitud', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rfc: genRfc, sucursal: genSucursal.trim(), contrasena: genPassword }),
+      });
+      const body = (await res.json()) as { ok?: boolean; sdgBase64?: string; nombreSdg?: string; error?: string };
+      if (!body.ok || !body.sdgBase64) throw new Error(body.error ?? 'no se pudo generar');
+      await downloadBase64(body.sdgBase64, body.nombreSdg ?? `solicitud-csd.sdg`);
+      setGenResult({ nombreSdg: body.nombreSdg ?? 'solicitud-csd.sdg' });
+      setGenPassword('');
+      await loadPendientes();
+    } catch (e) {
+      setError(`No se pudo generar la solicitud: ${(e as Error).message}`);
+    } finally {
+      setGenLoading(false);
+    }
+  };
+
+  const pickCer = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: CERT_TYPES,
+        base64: true,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      setCerB64(asset.base64 ? toRawBase64(asset.base64) : null);
+      setCerName(asset.name);
+      setError(null);
+    } catch (e) {
+      setError(`No se pudo leer el certificado: ${String(e)}`);
+    }
+  };
+
+  const submitCompletar = async () => {
+    if (!completeRfc || !cerB64) {
+      setError('Sube el .cer del CSD.');
+      return;
+    }
+    setCompleting(true);
+    setError(null);
+    try {
+      const res = await fetch('/csd-completar', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rfc: completeRfc, cerB64 }),
+      });
+      const body = (await res.json()) as { ok?: boolean; error?: string };
+      if (!body.ok) throw new Error(body.error ?? 'no se pudo completar');
+      setCompleteRfc(null);
+      setCerB64(null);
+      setCerName(null);
+      await load();
+      await loadPendientes();
+    } catch (e) {
+      setError(`No se pudo completar el CSD: ${(e as Error).message}`);
+    } finally {
+      setCompleting(false);
     }
   };
 
@@ -350,6 +471,97 @@ export default function IdentidadScreen() {
             <Button variant="outline" className="mt-3" onPress={() => setAddCsd(true)} textClassName="text-sm font-semibold">
               Agregar CSD
             </Button>
+          )}
+        </View>
+
+        {/* Generar solicitud de CSD (.sdg) */}
+        <View className="mt-6 rounded-2xl border border-border bg-card p-4">
+          <Text className="text-sm font-bold text-foreground">Generar CSD (.sdg)</Text>
+          <Text variant="muted" className="mt-1 text-xs leading-relaxed">
+            Crea la solicitud de Certificado de Sello Digital desde tu e-firma (sin Java/Certifica).
+            Descarga el .sdg, súbelo a CertiSAT Web y, cuando llegue el .cer (~24 h), cárgalo acá abajo.
+          </Text>
+          <Text variant="muted" className="mt-1 text-xs leading-relaxed">
+            Limitaciones del trámite: la contraseña nueva debe ser ASCII (sin ñ ni acentos) y
+            todavía no soportamos RFC con Ñ o &amp;.
+          </Text>
+          <View className="mt-3 gap-3">
+            {efirmas.filter((e) => e.tipo === 'fiel').length === 0 ? (
+              <Text variant="muted" className="text-xs">No hay e-firma configurada. Conéctala en el onboarding.</Text>
+            ) : (
+              <View className="gap-2">
+                <Text variant="muted" className="text-xs">E-firma a usar:</Text>
+                {efirmas
+                  .filter((e) => e.tipo === 'fiel')
+                  .map((e) => (
+                    <Pressable
+                      key={e.rfc}
+                      onPress={() => setGenRfc(e.rfc)}
+                      accessibilityRole="button"
+                      className={`rounded-lg border px-3 py-2 ${genRfc === e.rfc ? 'border-primary bg-primary/10' : 'border-border bg-background'}`}
+                    >
+                      <Text className="text-sm font-semibold text-foreground">{e.razonSocial ?? e.rfc}</Text>
+                      <Text variant="muted" className="text-xs">{e.rfc}</Text>
+                    </Pressable>
+                  ))}
+              </View>
+            )}
+            {genRfc && /[Ññ&]/.test(genRfc) ? (
+              <Text variant="small" className="rounded-lg bg-destructive/10 p-3 text-destructive">
+                Tu RFC contiene Ñ o &amp;, que el requerimiento del SAT no admite (PrintableString).
+                Por ahora no podemos generar la solicitud para este contribuyente.
+              </Text>
+            ) : null}
+            <Input value={genSucursal} onChangeText={setGenSucursal} placeholder="Sucursal o unidad (ej. Matriz)" />
+            <PasswordField value={genPassword} onChange={setGenPassword} placeholder="Contraseña NUEVA del CSD (ASCII)" />
+            <Button
+              loading={genLoading}
+              disabled={!!genRfc && /[Ññ&]/.test(genRfc)}
+              onPress={submitGenerar}
+              textClassName="text-sm font-semibold"
+            >
+              Generar solicitud
+            </Button>
+            {genResult ? (
+              <Text variant="small" className="rounded-lg bg-primary/10 p-3 text-foreground">
+                Solicitud «{genResult.nombreSdg}» generada. Súbela a CertiSAT Web y, cuando tengas el .cer, cárgalo abajo.
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Completar CSD pendiente */}
+        <View className="mt-6 rounded-2xl border border-border bg-card p-4">
+          <Text className="text-sm font-bold text-foreground">Completar CSD (cargar .cer)</Text>
+          {pendientes.length === 0 ? (
+            <Text variant="muted" className="mt-1 text-xs">No hay CSD pendientes. Genera uno arriba.</Text>
+          ) : (
+            <View className="mt-3 gap-3">
+              {pendientes.map((rfc) => (
+                <View key={rfc} className="rounded-xl border border-border/60 bg-background/50 p-3">
+                  <Text className="text-sm font-semibold text-foreground">{rfc}</Text>
+                  {completeRfc === rfc ? (
+                    <View className="mt-2 gap-2">
+                      <Pressable onPress={pickCer} className="rounded-lg border border-border bg-background px-4 py-3" accessibilityRole="button">
+                        <Text className="text-sm font-semibold text-foreground">{cerName ? `Certificado: ${cerName}` : 'Subir certificado (.cer)'}</Text>
+                      </Pressable>
+                      <View className="flex-row gap-2">
+                        <Button size="sm" className="flex-1" loading={completing} onPress={submitCompletar} textClassName="text-xs font-semibold">
+                          Completar
+                        </Button>
+                        <Button size="sm" variant="outline" onPress={() => { setCompleteRfc(null); setCerB64(null); setCerName(null); }} textClassName="text-xs font-semibold">
+                          Cancelar
+                        </Button>
+                      </View>
+                    </View>
+                  ) : (
+                    <Button size="sm" variant="outline" className="mt-2" onPress={() => { setCompleteRfc(rfc); setCerB64(null); setCerName(null); }} textClassName="text-xs font-semibold">
+                      Subir .cer
+                    </Button>
+                  )}
+                </View>
+              ))}
+            </View>
           )}
         </View>
       </View>
