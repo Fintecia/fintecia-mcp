@@ -136,3 +136,17 @@ test("setAutoEmit no toca records de otro RFC", async () => {
   expect(state.confirmed.find((c) => c.receptorRfc === "AAA010101AAA")?.autoEmit).toBe(true);
   expect(state.confirmed.find((c) => c.receptorRfc === "BBB010101BBB")?.autoEmit).toBe(false);
 });
+
+test("load() sobre archivo corrupto devuelve objetos independientes (no constante compartida)", async () => {
+  // Archivo corrupto → load() cae al catch y devuelve estado fresco cada vez.
+  await import("node:fs/promises").then((fs) =>
+    fs.writeFile(path.join(dir, "recurring.json"), "{corrupto"),
+  );
+  const store = new FileRecurringStore(path.join(dir, "recurring.json"));
+
+  const a = await store.load();
+  const b = await store.load();
+  // Mutar `a` no debe contaminar `b` (el bug previo devolvía una constante).
+  a.confirmed.push({ receptorRfc: "AAA010101AAA" } as never);
+  expect(b.confirmed).toHaveLength(0);
+});
