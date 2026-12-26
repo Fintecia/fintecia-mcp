@@ -45,6 +45,10 @@ import {
   type FacturarInput,
 } from "./sat/emision/facturar.js";
 import { emitirFactura } from "./sat/emision/emitirFactura.js";
+import {
+  resolverRazonSocial,
+  razonSocialFromProfile,
+} from "./sat/emision/emisorProfile.js";
 import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
 import { makeStampViaBackend } from "./sat/emision/stamp-client.js";
 import {
@@ -490,6 +494,15 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
+    // Razón social EXACTA del emisor desde el perfil fiscal (best-effort): si
+    // el backend no la tiene, `facturar` cae al CN del CSD. No aborta por esto.
+    const emisorNombre = await resolverRazonSocial(
+      () => readClient.readRaw("/api/v1/mcp/profile"),
+      factura.emisorRfc,
+    );
+    if (emisorNombre) {
+      factura.emisorNombre = emisorNombre;
+    }
     const idempotencyKey =
       typeof input.idempotencyKey === "string" && input.idempotencyKey.trim() !== ""
         ? input.idempotencyKey.trim()
@@ -859,6 +872,18 @@ export function createAutoDownloadController(
         return tp.regimenFiscal ?? tp.regimenesFiscales?.[0] ?? null;
       };
 
+      // Razón social exacta del emisor (perfil fiscal) — mismo perfil cacheado.
+      const getEmisorNombre = async (emisorRfc: string): Promise<string | null> => {
+        if (profile === null) {
+          try {
+            profile = await readClient.readRaw("/api/v1/mcp/profile");
+          } catch {
+            return null;
+          }
+        }
+        return razonSocialFromProfile(profile, emisorRfc);
+      };
+
       // `facturar` llama `loadFiel(rfc)` ANTES que `stamp(xml)`, y el loop de
       // `runAutoEmit` es secuencial (await por record), así que capturar el RFC
       // del emisor acá deja que `stamp` firme el taxpayer correcto por record.
@@ -883,6 +908,7 @@ export function createAutoDownloadController(
         facturar,
         facturarDeps,
         getRegimenFiscal,
+        getEmisorNombre,
         idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
         nextFolio: (emisorRfc) => folioStore.nextFolio(emisorRfc),
         notify: deps.emit,

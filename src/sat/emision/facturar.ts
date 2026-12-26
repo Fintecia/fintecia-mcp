@@ -43,6 +43,12 @@ export interface FacturarInput {
   emisorRfc: string;
   /** Régimen fiscal del emisor (no vive en el CSD; lo aporta el contribuyente). */
   emisorRegimenFiscal: string;
+  /**
+   * Razón social EXACTA del emisor (capturada en "Perfil fiscal"), cuando está.
+   * Gana sobre el CN del cert: el PAC valida el Nombre contra el registro del
+   * SAT y el CN puede diferir (CFDI40139). Si viene vacía/ausente, se usa el CN.
+   */
+  emisorNombre?: string;
   receptor: ReceptorInput;
   conceptos: ConceptoInput[];
   formaPago: string;
@@ -91,6 +97,7 @@ export async function facturar(
   const { emisor, noCertificado, certificado } = emisorFromCredential(
     credential,
     input.emisorRegimenFiscal,
+    input.emisorNombre,
   );
 
   const factura: FacturaInput = {

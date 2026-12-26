@@ -50,21 +50,28 @@ export interface EmisorCsd {
 /**
  * Deriva rfc / nombre / NoCertificado / Certificado desde el `Credential`.
  * El `regimenFiscal` es un dato del contribuyente (no vive en el CSD) y se
- * recibe por parámetro.
+ * recibe por parámetro. El `nombreOverride` (razón social EXACTA capturada en
+ * "Perfil fiscal") gana sobre el CN cuando viene no-vacío: el CN del cert no
+ * siempre coincide carácter por carácter con la razón social registrada ante el
+ * SAT (el PAC la valida estricta y rechaza con CFDI40139).
  */
 export function emisorFromCredential(
   credential: Credential,
   regimenFiscal: string,
+  nombreOverride?: string,
 ): EmisorCsd {
   const certificate = credential.certificate();
   const pem = certificate.pem();
+  // `|| undefined` (no `??`): un override vacío/espacios también debe caer al CN.
+  const override = nombreOverride?.trim() || undefined;
   return {
     emisor: {
       rfc: credential.rfc(),
-      // La razón social vive en el CN del cert. `razonSocialFromCert` (node:crypto)
-      // lo lee de forma robusta; `credential.legalName()` como fallback (nodecfdi
-      // puede devolver undefined según la estructura del subject).
-      nombre: razonSocialFromCert(pem) ?? credential.legalName() ?? "",
+      // Preferencia: la razón social del perfil fiscal (exacta del SAT); si no,
+      // el CN del cert. `razonSocialFromCert` (node:crypto) lo lee de forma
+      // robusta; `credential.legalName()` como fallback (nodecfdi puede devolver
+      // undefined según la estructura del subject).
+      nombre: override ?? razonSocialFromCert(pem) ?? credential.legalName() ?? "",
       regimenFiscal,
     },
     // El SAT guarda el NoCertificado como los BYTES ASCII del serial (20 dígitos),

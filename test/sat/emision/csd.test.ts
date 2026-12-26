@@ -25,4 +25,22 @@ describe("emisorFromCredential (serial ASCII del SAT)", () => {
     expect(emisor.nombre).toBe("XOCHILT CASAS CHAVEZ");
     expect(emisor.regimenFiscal).toBe("621");
   });
+
+  it("usa el nombreOverride (perfil fiscal) en vez del CN", () => {
+    const credential = buildCredential({ cer: CER, key: KEY, password: PASSWORD });
+    const { emisor } = emisorFromCredential(credential, "621", "XOCHILT CASAS CHÁVEZ (CSF)");
+
+    expect(emisor.rfc).toBe("CACX7605101P8");
+    expect(emisor.nombre).toBe("XOCHILT CASAS CHÁVEZ (CSF)");
+  });
+
+  it("cae al CN cuando el nombreOverride es null/vacío", () => {
+    const credential = buildCredential({ cer: CER, key: KEY, password: PASSWORD });
+    expect(emisorFromCredential(credential, "621", "   ").emisor.nombre).toBe(
+      "XOCHILT CASAS CHAVEZ",
+    );
+    expect(emisorFromCredential(credential, "621").emisor.nombre).toBe(
+      "XOCHILT CASAS CHAVEZ",
+    );
+  });
 });

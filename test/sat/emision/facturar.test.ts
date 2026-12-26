@@ -154,4 +154,29 @@ describe("facturar (T10, flujo compuesto)", () => {
       }),
     ).rejects.toThrow(/stamp down/);
   });
+
+  it("usa el emisorNombre del perfil fiscal en el XML (no el CN)", async () => {
+    let stamped: string | undefined;
+    await facturar({ ...input, emisorNombre: "RAZON SOCIAL EXACTA S.A.S. DE C.V." }, {
+      loadFiel: async () => material,
+      stamp: fakeStamp((xml) => (stamped = xml)),
+      emitidosStore: store,
+      now: () => new Date(2026, 11, 3, 9, 5, 7),
+    });
+
+    expect(stamped).toContain('Nombre="RAZON SOCIAL EXACTA S.A.S. DE C.V."');
+    expect(stamped).not.toContain('Nombre="Fintecia Test"');
+  });
+
+  it("cae al CN cuando emisorNombre viene vacío", async () => {
+    let stamped: string | undefined;
+    await facturar({ ...input, emisorNombre: "   " }, {
+      loadFiel: async () => material,
+      stamp: fakeStamp((xml) => (stamped = xml)),
+      emitidosStore: store,
+      now: () => new Date(2026, 11, 3, 9, 5, 7),
+    });
+
+    expect(stamped).toContain('Nombre="Fintecia Test"');
+  });
 });

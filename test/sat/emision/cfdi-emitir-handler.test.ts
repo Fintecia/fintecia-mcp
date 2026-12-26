@@ -28,6 +28,15 @@ const RFC = "ABC831011XYZ"; // RFC real del fiel.cer de test
 function makeFetchFn(opts: { uploadFails?: boolean } = {}): Mock {
   return jest.fn(async (url: unknown) => {
     const u = String(url);
+    // Perfil fiscal (razón social del emisor): el handler lo lee best-effort
+    // ANTES de emitir. Sin taxpayer con razón social → facturar cae al CN.
+    if (u.endsWith("/api/v1/mcp/profile")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ uid: "u1", taxpayers: [] }),
+      } as unknown as Response;
+    }
     if (u.endsWith("/api/v1/mcp/stamp")) {
       return {
         ok: true,
@@ -127,11 +136,15 @@ describe("cfdi_emitir handler (T10)", () => {
     const pdfBytes = await readFile(result.pdfPath);
     expect(pdfBytes.subarray(0, 4).toString("ascii")).toBe("%PDF");
 
-    // Tres llamadas: timbre (stamp vía backend) → email post-timbrado → upload.
-    expect(fetchFn).toHaveBeenCalledTimes(3);
+    // Cuatro llamadas: perfil (razón social, best-effort) → timbre → email → upload.
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+
+    // 0) Perfil: POST /api/v1/mcp/profile para resolver la razón social del emisor.
+    const [profileUrl] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(profileUrl).toBe("https://api.example/api/v1/mcp/profile");
 
     // 1) Stamp: POST /api/v1/mcp/stamp con taxpayerRfc + xmlBase64 del SELLADO.
-    const [stampUrl, stampInit] = fetchFn.mock.calls[0] as unknown as [
+    const [stampUrl, stampInit] = fetchFn.mock.calls[1] as unknown as [
       string,
       RequestInit,
     ];
@@ -147,7 +160,7 @@ describe("cfdi_emitir handler (T10)", () => {
     );
 
     // 2) Email: POST /api/v1/mcp/send-invoice-email con receptorRfc (no emails).
-    const [emailUrl, emailInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+    const [emailUrl, emailInit] = fetchFn.mock.calls[2] as unknown as [string, RequestInit];
     expect(emailUrl).toBe("https://api.example/api/v1/mcp/send-invoice-email");
     expect(result.emailStatus).toBe("sent");
     expect(JSON.parse(String(emailInit.body))).toMatchObject({
@@ -156,7 +169,7 @@ describe("cfdi_emitir handler (T10)", () => {
     });
 
     // 3) Upload del extracto (una sola vez).
-    const [uploadUrl, uploadInit] = fetchFn.mock.calls[2] as unknown as [string, RequestInit];
+    const [uploadUrl, uploadInit] = fetchFn.mock.calls[3] as unknown as [string, RequestInit];
     expect(uploadUrl).toBe("https://api.example/api/v1/mcp/cfdi/upload");
     expect(uploadInit.headers).toMatchObject({ authorization: "Bearer token" });
     expect(JSON.parse(String(uploadInit.body))).toMatchObject({
@@ -166,7 +179,7 @@ describe("cfdi_emitir handler (T10)", () => {
   });
 
   it("lanza si no hay CSD registrado (no sube nada)", async () => {
-    const fetchFn = jest.fn();
+    const fetchFn = makeFetchFn();
     const handlers = createHandlers({
       fielProvider: new InMemoryFielProvider(), // vacío
       emitidosStore: new FileEmitidosStore(dir),
@@ -178,7 +191,9 @@ describe("cfdi_emitir handler (T10)", () => {
     await expect(handlers.get("cfdi_emitir")!(input)).rejects.toThrow(
       /No hay CSD registrado/,
     );
-    expect(fetchFn).not.toHaveBeenCalled();
+    // Solo el perfil (best-effort) se leyó; sin CSD no hay stamp, email ni upload.
+    const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["https://api.example/api/v1/mcp/profile"]);
   });
 
   it("no lanza si el upload falla (devuelve uuid + uploadStatus failed)", async () => {
@@ -234,8 +249,9 @@ describe("cfdi_emitir handler (T10)", () => {
     expect(first.uuid).toBe(UUID);
     expect(second.uuid).toBe(UUID);
     expect(second.idempotentReplay).toBe(true);
-    // Solo timbró + envió email + subió el extracto UNA vez (el replay no re-emite).
-    expect(fetchFn).toHaveBeenCalledTimes(3);
+    // 1ª emisión: perfil + stamp + email + upload (4). Replay: solo perfil (1),
+    // sin re-timbrar ni re-subir. Total 5.
+    expect(fetchFn).toHaveBeenCalledTimes(5);
 
     rmSync(idemDir, { recursive: true, force: true });
   });

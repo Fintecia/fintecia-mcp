@@ -64,7 +64,15 @@ export function makeStampViaBackend(deps: StampViaBackendDeps) {
     });
 
     if (!res.ok) {
-      throw new Error(`Timbre falló en el backend: HTTP ${res.status}`);
+      // Lee el body ANTES de lanzar: el backend devuelve el error del PAC en
+      // `{ ok:false, error }` con HTTP 502. Sin esto, el mensaje del PAC (ej.
+      // CFDI40139) se pierde y el usuario ve un "HTTP 502" genérico.
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      throw new Error(
+        `Timbre falló en el backend: ${data?.error ?? `HTTP ${res.status}`}`,
+      );
     }
 
     const data = (await res.json()) as {

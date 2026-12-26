@@ -27,6 +27,7 @@ import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import type { FacturarInput } from "../sat/emision/facturar.js";
 import { emitirFactura } from "../sat/emision/emitirFactura.js";
+import { resolverRazonSocial } from "../sat/emision/emisorProfile.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
@@ -53,6 +54,28 @@ import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from ".
 import { SessionStore, type AuthSession } from "../auth/session.js";
 import { type Keychain, detectKeychain, fielKeychainKey } from "../keychain/keychain.js";
 import { saveFielPassword } from "../sat/keychainFielProvider.js";
+
+/**
+ * Resuelve la razón social EXACTA del emisor desde el perfil fiscal (backend
+ * `/api/v1/mcp/profile`). Best-effort: cualquier fallo devuelve `null` y la
+ * emisión cae al CN del CSD — la razón social del perfil no debe bloquearla.
+ */
+async function fetchRazonSocialEmisor(
+  rfc: string,
+  getFreshIdToken: () => Promise<string | null>,
+): Promise<string | null> {
+  return resolverRazonSocial(async () => {
+    const idToken = await getFreshIdToken();
+    if (!idToken) throw new Error("no idToken");
+    const res = await fetch(`${API_BASE_URL}/api/v1/mcp/profile`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new Error(`profile: ${res.status}`);
+    return await res.json();
+  }, rfc);
+}
 
 /**
  * Onboarding web-local server (127.0.0.1 only). Two responsibilities:
@@ -1475,6 +1498,16 @@ export async function startOnboardServer(
                 ? body.idempotencyKey.trim()
                 : undefined;
 
+            // Razón social exacta del emisor (perfil fiscal) — best-effort, no
+            // bloquea la emisión si el perfil no está.
+            const emisorNombre = await fetchRazonSocialEmisor(
+              body.emisorRfc,
+              () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+            );
+            if (emisorNombre) {
+              body.emisorNombre = emisorNombre;
+            }
+
             const fielProvider = new KeychainFielProvider(store, keychain);
             const result = await emitirFactura(body, idempotencyKey, {
               facturarDeps: {
@@ -1839,10 +1872,17 @@ export async function startOnboardServer(
               `pago:${pago.facturaUuid}:${fechaPago}:${pago.formaDePagoP}:` +
               pago.monto.toFixed(2);
 
+            // Razón social exacta del emisor (perfil fiscal) — best-effort.
+            const emisorNombre = await fetchRazonSocialEmisor(
+              factura.emisorRfc,
+              () => session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+            );
+
             const result = await registrarPago(
               {
                 emisorRfc: factura.emisorRfc,
                 emisorRegimenFiscal: factura.emisorRegimenFiscal,
+                ...(emisorNombre ? { emisorNombre } : {}),
                 facturaPpdUuid: pago.facturaUuid,
                 pago: {
                   fechaPago,
