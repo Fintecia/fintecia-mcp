@@ -104,4 +104,21 @@ describe("FileFielStore (multi-taxpayer)", () => {
     await store.store({ tipo: "csd", rfc: "ABC831011XYZ", certPem: "CSD-CER", keyPem: "CSD-KEY" });
     expect(await store.hasPendingCsd("ABC831011XYZ")).toBe(false);
   });
+
+  test("loadCsdKey devuelve la .key pendiente y null sin ella", async () => {
+    expect(await store.loadCsdKey("ABC831011XYZ")).toBeNull();
+    await store.storeCsdKey("ABC831011XYZ", "PENDING-KEY");
+    expect(await store.loadCsdKey("ABC831011XYZ")).toBe("PENDING-KEY");
+  });
+
+  test("listPendingCsd lista solo RFCs con .key pendiente (sin .cer)", async () => {
+    await store.storeCsdKey("AAA010101AAA", "K1");
+    await store.storeCsdKey("XYZ010101000", "K2");
+    // CSD completo: no debe aparecer como pendiente.
+    await store.store({ tipo: "csd", rfc: "BBB010101BBB", certPem: "C", keyPem: "K" });
+    // e-firma (no CSD): tampoco.
+    await store.store({ tipo: "fiel", rfc: "CCC010101CCC", certPem: CER, keyPem: KEY });
+
+    expect(await store.listPendingCsd()).toEqual(["AAA010101AAA", "XYZ010101000"]);
+  });
 });
