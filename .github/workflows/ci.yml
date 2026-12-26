@@ -83,6 +83,9 @@ jobs:
       - name: Single-source guard (emisión + recurrentes + auto-descarga + candidatos)
         run: bash scripts/check-single-source.sh
 
+      - name: Single-source guard self-test
+        run: bash scripts/test-single-source.sh
+
   # A release tag MUST point to a commit already merged to main. Cheap local
   # check (no API call): fail if the tag commit is not an ancestor of main.
   verify-tag-on-main:

@@ -48,6 +48,21 @@ printf 'setAutoDownloadEnabled("RFC", true);\n' > "$TMP/src/onboard/server.ts"
 printf '// limpio\n' > "$TMP/src/handlers.ts"
 run_guard; assert_exit 1 "setAutoDownloadEnabled( → exit 1"
 
+# .runNow( → exit 1 (auto-descarga, método del controller).
+printf 'controller.runNow(rfc);\n' > "$TMP/src/onboard/server.ts"
+printf '// limpio\n' > "$TMP/src/handlers.ts"
+run_guard; assert_exit 1 ".runNow( → exit 1"
+
+# setAutoDownloadFrequency( → exit 1.
+printf 'setAutoDownloadFrequency(12);\n' > "$TMP/src/onboard/server.ts"
+printf '// limpio\n' > "$TMP/src/handlers.ts"
+run_guard; assert_exit 1 "setAutoDownloadFrequency( → exit 1"
+
+# recurring.setAutoEmit( → exit 1 (variante de receptor).
+printf 'recurring.setAutoEmit("RFC", true);\n' > "$TMP/src/onboard/server.ts"
+printf '// limpio\n' > "$TMP/src/handlers.ts"
+run_guard; assert_exit 1 "recurring.setAutoEmit( → exit 1"
+
 # deriveClientCandidates( → exit 1.
 printf 'deriveClientCandidates(entries);\n' > "$TMP/src/onboard/server.ts"
 printf '// limpio\n' > "$TMP/src/handlers.ts"
