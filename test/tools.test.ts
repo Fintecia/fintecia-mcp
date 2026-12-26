@@ -24,6 +24,7 @@ describe("tool registry", () => {
       "fintecia_client_update",
       "fintecia_client_delete",
       "fintecia_auto_download",
+      "csd_generar_solicitud",
     ]);
   });
 
@@ -35,7 +36,7 @@ describe("tool registry", () => {
     expect(missingReadOnly).toEqual([]);
   });
 
-  test("registry exposes the 25 expected tools", () => {
-    expect(TOOLS.length).toBe(25);
+  test("registry exposes the 26 expected tools", () => {
+    expect(TOOLS.length).toBe(26);
   });
 });

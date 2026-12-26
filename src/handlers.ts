@@ -41,6 +41,10 @@ import {
 import { readCfdiXml, searchEntries } from "./fin/readLocal.js";
 import { derivarCandidatos } from "./fin/clientCandidates.js";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { solicitudCsd } from "./sat/csd-solicitud/solicitud.js";
+import { derToPem } from "./sat/csd-solicitud/pem.js";
+import type { FielStore } from "./fiel/store.js";
 import {
   facturar,
   type FacturarInput,
@@ -100,6 +104,8 @@ export interface DescargaClientPort {
 export interface HandlerDeps {
   /** Local FIEL resolver. T1b wires the keychain; T2 ships the in-memory stub. */
   fielProvider?: FielProvider;
+  /** Store local de Identidad Fiscal (para guardar la .key del CSD pendiente). */
+  fielStore?: FielStore;
   /** Download job registry (in-memory in T2). */
   jobStore?: JobStore;
   /** Disk persistence for downloaded packages (retry without re-downloading). */
@@ -602,6 +608,42 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     const entries = await cfdiIndex.entries();
     const ignored = await ignoredCandidates.list();
     return json({ candidates: derivarCandidatos(entries, ignored) });
+  });
+
+  // Genera la solicitud de CSD (.sdg) desde la e-firma local (BYO-CSD, sin
+  // Java/Certifica). Guarda la .key como CSD pendiente (NUNCA se expone al
+  // agente) y escribe el .sdg en Downloads para subirlo a CertiSAT Web.
+  handlers.set("csd_generar_solicitud", async (input) => {
+    const rfc = String(input.rfc ?? "").trim().toUpperCase();
+    const sucursal = String(input.sucursal ?? "").trim();
+    const contrasena = String(input.contrasena ?? "");
+    if (!rfc || !sucursal || !contrasena) {
+      return text("csd_generar_solicitud: se requieren rfc, sucursal y contrasena.");
+    }
+    try {
+      const archivos = await solicitudCsd(
+        { rfc, sucursal, contrasena },
+        { loadFiel: (r, tipo) => fielProvider.load(r, tipo) },
+      );
+      // La .key (privada) se guarda local como CSD pendiente; no se expone.
+      if (deps.fielStore) {
+        await deps.fielStore.storeCsdKey(rfc, derToPem(archivos.key, "ENCRYPTED PRIVATE KEY"));
+      }
+      const sdgPath = join(deps.cfdiLocalDir ?? defaultDownloadsDir(), archivos.nombreSdg);
+      await writeFile(sdgPath, archivos.sdg);
+
+      return text(
+        `Solicitud de CSD generada para ${rfc}.\n\n` +
+          `- .sdg guardado en: ${sdgPath}\n` +
+          `- Sube ese .sdg a CertiSAT Web para obtener el .cer (~24 h).\n` +
+          `- La llave privada (.key) quedó guardada localmente (CSD pendiente).\n` +
+          `- Cuando tengas el .cer, cárgalo en la webapp (Identidad fiscal) para completar el CSD y facturar.`,
+      );
+    } catch (err) {
+      return text(
+        `csd_generar_solicitud falló: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   });
 
   // Everything else keeps a stub until its task lands.

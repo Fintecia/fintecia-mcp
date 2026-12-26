@@ -430,4 +430,21 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { destructiveHint: true },
   },
+  {
+    name: "csd_generar_solicitud",
+    description:
+      "Generate the CSD request (.sdg) for a contributor from their LOCAL e-firma " +
+      "(BYO-CSD, without Java/Certifica). Saves the CSD private key (.key) locally as " +
+      "a pending CSD and writes the .sdg to Downloads — the user uploads that .sdg to " +
+      "CertiSAT Web and, when the .cer arrives (~24h), loads it in the app. The .key " +
+      "never leaves the machine.",
+    inputSchema: z.object({
+      rfc: z.string().describe("RFC de la e-firma local a usar."),
+      sucursal: z.string().describe("Nombre de la sucursal o unidad (máx. 64)."),
+      contrasena: z
+        .string()
+        .describe("Contraseña NUEVA para el CSD a generar (8-256, ASCII)."),
+    }),
+    annotations: { destructiveHint: true },
+  },
 ];
