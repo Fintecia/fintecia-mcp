@@ -1,4 +1,4 @@
-.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source
+.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source check-tool-handlers test-tool-handlers check-upload-contract test-upload-contract check-telemetry-pii test-telemetry-pii
 
 # Local gate that replicates .github/workflows/ci.yml (node 22 + bun 1.4.5,
 # native — no CI runner container like the MVP). Run `make pre-push` before
@@ -94,6 +94,15 @@ pre-push: ## Full CI-equivalent gate before push (every PR job)
 	@echo "⏳ [pre-push] single-source (emisión + recurrentes + auto-descarga + candidatos)..."
 	@$(MAKE) --no-print-directory test-single-source
 	@$(MAKE) --no-print-directory check-single-source
+	@echo "⏳ [pre-push] tool↔handler..."
+	@$(MAKE) --no-print-directory test-tool-handlers
+	@$(MAKE) --no-print-directory check-tool-handlers
+	@echo "⏳ [pre-push] upload contract (extracto batch)..."
+	@$(MAKE) --no-print-directory test-upload-contract
+	@$(MAKE) --no-print-directory check-upload-contract
+	@echo "⏳ [pre-push] telemetry PII..."
+	@$(MAKE) --no-print-directory test-telemetry-pii
+	@$(MAKE) --no-print-directory check-telemetry-pii
 	@echo "✅ pre-push: all MCP CI gates passed locally"
 
 commit-hygiene: ## Guard de higiene de commits públicos (sin implementación interna del backend)
@@ -104,6 +113,24 @@ check-single-source: ## Guard: la orquestación de cada dominio reusa su funció
 
 test-single-source: ## Test del guard check-single-source (exit 0/1)
 	@bash scripts/test-single-source.sh
+
+check-tool-handlers: ## Guard: tool↔handler 1:1 (sin tool omitido en silencio ni handler muerto)
+	@bash scripts/check-tool-handlers.sh
+
+test-tool-handlers: ## Test del guard check-tool-handlers (exit 0/1)
+	@bash scripts/test-tool-handlers.sh
+
+check-upload-contract: ## Guard: el MCP sube el lote de extractos (cfdis), nunca el ZIP crudo (zipBase64)
+	@bash scripts/check-upload-contract.sh
+
+test-upload-contract: ## Test del guard check-upload-contract (exit 0/1)
+	@bash scripts/test-upload-contract.sh
+
+check-telemetry-pii: ## Guard: la telemetría no emite material CSD/FIEL ni campos de firma del CFDI
+	@bash scripts/check-telemetry-pii.sh
+
+test-telemetry-pii: ## Test del guard check-telemetry-pii (exit 0/1)
+	@bash scripts/test-telemetry-pii.sh
 
 test-commit-hygiene: ## Test del guard check-commit-hygiene (exit 0/1)
 	@bash scripts/test-commit-hygiene.sh
