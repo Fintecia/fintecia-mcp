@@ -7,12 +7,6 @@ import { InMemoryFielProvider } from "../src/sat/fielProvider.js";
 import { FileEmitidosStore } from "../src/sat/emision/emitidos-store.js";
 import { FileIdempotencyStore } from "../src/sat/emision/idempotency.js";
 
-// handlers.ts importa `./fiel/fiel.js` (para el razonSocial del cfdi_download),
-// que arrastra nodecfdi (ESM-only). Lo stubeamos igual que fin/handlers.test.ts.
-jest.mock("../src/fiel/fiel.js", () => ({
-  extractRazonSocial: () => null,
-}));
-
 const CER = readFileSync(path.resolve("test/fixtures/fiel.cer"), "utf8");
 const KEY = readFileSync(path.resolve("test/fixtures/fiel.key"), "utf8");
 const XML_INGRESO = readFileSync(
