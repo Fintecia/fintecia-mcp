@@ -429,7 +429,10 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       receptorRfc: String(input.receptorRfc ?? ""),
       emisorRfc: String(input.taxpayerRfc ?? ""),
       intervalDays: Number(input.intervalDays ?? 0),
-      averageAmount: Number(input.averageAmount ?? 0),
+      // OJO: para "edit" el monto omitido debe quedar `undefined` (no 0), así el
+      // guard de `recurringAction` conserva el existente. `?? 0` lo pisaría a 0.
+      averageAmount:
+        input.averageAmount === undefined ? undefined : Number(input.averageAmount),
       lastDate: String(input.lastDate ?? ""),
       prefill: input.prefill as RecurringInvoicePrefill | undefined,
       autoEmit: input.autoEmit === true,

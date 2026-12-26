@@ -76,6 +76,21 @@ describe("recurringAction (orquestación compartida)", () => {
     expect(state.confirmed[0].intervalDays).toBe(30);
   });
 
+  it("edit sin monto (undefined) conserva el promedio existente (no lo pisa a 0)", async () => {
+    await recurringAction(store, {
+      action: "confirm",
+      receptorRfc: RFC,
+      emisorRfc: "EKU9003173C9",
+      averageAmount: 1000,
+    });
+    const state = await recurringAction(store, {
+      action: "edit",
+      receptorRfc: RFC,
+      averageAmount: undefined,
+    });
+    expect(state.confirmed[0].averageAmount).toBe(1000);
+  });
+
   it("edit de una factura no confirmada lanza RecurringNotFoundError", async () => {
     await expect(
       recurringAction(store, { action: "edit", receptorRfc: RFC, averageAmount: 1 }),

@@ -22,7 +22,13 @@ ENTRY_POINTS=(
 
 fail=0
 for file in "${ENTRY_POINTS[@]}"; do
-  if [ ! -f "$file" ]; then continue; fi
+  if [ ! -f "$file" ]; then
+    # Fail CLOSED: si el entry point fue renombrado/movido, no se puede verificar
+    # la invariante — rompé el build en vez de saltar en silencio.
+    echo "[check-recurring-single-source] entry point no encontrado: $file" >&2
+    fail=1
+    continue
+  fi
   matches=$(grep -nE '\b(recurringStore|recurring)\.(confirm|ignore|setAutoEmit)[[:space:]]*\(' "$file" 2>/dev/null || true)
   if [ -n "$matches" ]; then
     echo "[check-recurring-single-source] mutación directa del store recurrente en $file (entry point):" >&2
