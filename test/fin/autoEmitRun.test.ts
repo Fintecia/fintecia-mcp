@@ -114,4 +114,20 @@ describe("runAutoEmit", () => {
     expect(facturarCalled).toBe(0);
     expect(res.results).toEqual([]);
   });
+
+  test("inyecta la razón social del perfil en el FacturarInput (getEmisorNombre)", async () => {
+    const store = makeStore([{ ...BASE }]);
+    let captured: { emisorNombre?: string } | null = null;
+    const res = await runAutoEmit({
+      recurringStore: store,
+      facturar: async (input) => { captured = input; return RESULT; },
+      facturarDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      getEmisorNombre: async () => "EVOLUGITAL S.A.S. DE C.V.",
+      idempotencyStore: makeIdempotency(),
+      now: () => new Date("2027-01-02T00:00:00Z"),
+    });
+    expect(res.results[0].status).toBe("emitted");
+    expect(captured?.emisorNombre).toBe("EVOLUGITAL S.A.S. DE C.V.");
+  });
 });

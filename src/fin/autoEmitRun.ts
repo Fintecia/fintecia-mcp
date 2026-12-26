@@ -21,6 +21,11 @@ export interface AutoEmitDeps {
   facturarDeps: FacturarDeps;
   /** Resuelve el régimen fiscal del emisor (del perfil), o null si no está. */
   getRegimenFiscal: (emisorRfc: string) => Promise<string | null>;
+  /**
+   * Resuelve la razón social exacta del emisor (del perfil fiscal), o null si
+   * no está. Opcional: si no se inyecta, `facturar` cae al CN del CSD.
+   */
+  getEmisorNombre?: (emisorRfc: string) => Promise<string | null>;
   idempotencyStore: IdempotencyStore;
   /** Asigna Serie+Folio consecutivo (control interno). Default: serie/folio vacíos. */
   nextFolio?: (emisorRfc: string) => Promise<{ serie: string; folio: string }>;
@@ -79,11 +84,16 @@ export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
       results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_regimen" });
       continue;
     }
+    // Razón social exacta del emisor (perfil fiscal) — best-effort, no bloquea.
+    const emisorNombre = await (deps.getEmisorNombre?.(rec.emisorRfc) ?? Promise.resolve(null));
     const base = buildAutoEmitInput(rec, rec.emisorRfc, regimen);
     if (!base) {
       deps.notify?.("auto_emit_skip", { receptorRfc: rec.receptorRfc, reason: "no_prefill" });
       results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_prefill" });
       continue;
+    }
+    if (emisorNombre) {
+      base.emisorNombre = emisorNombre;
     }
     // Foliado consecutivo (control interno): auto-asignado.
     const folio = await (deps.nextFolio ?? (async () => ({ serie: "", folio: "" })))(

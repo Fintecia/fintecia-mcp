@@ -131,6 +131,11 @@ export interface RegistrarPagoInput {
   emisorRfc: string;
   /** Régimen fiscal del emisor (no vive en el CSD; lo aporta el contribuyente). */
   emisorRegimenFiscal: string;
+  /**
+   * Razón social EXACTA del emisor (perfil fiscal), cuando está. Gana sobre el
+   * CN del cert (mismo criterio que `facturar`).
+   */
+  emisorNombre?: string;
   /** UUID de la factura PPD que se está pagando. */
   facturaPpdUuid: string;
   /** El pago a registrar (datos no derivados). */
@@ -205,6 +210,7 @@ export async function registrarPago(
   const { emisor, noCertificado, certificado } = emisorFromCredential(
     credential,
     input.emisorRegimenFiscal,
+    input.emisorNombre,
   );
 
   const saldo: SaldoPago = {
