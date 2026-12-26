@@ -56,6 +56,12 @@ import {
 } from "./sat/emision/emisorProfile.js";
 import { FileIdempotencyStore, type IdempotencyStore } from "./sat/emision/idempotency.js";
 import { makeStampViaBackend } from "./sat/emision/stamp-client.js";
+import { registrarPago } from "./sat/emision/pagar.js";
+import {
+  findFacturaPpd,
+  makeLoadFacturaPpd,
+  makePagosPrevios,
+} from "./sat/emision/pagarPorts.js";
 import {
   FileEmitidosStore,
   type EmitidosStore,
@@ -568,6 +574,94 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       emailError: result.emailError,
       uploadStatus: result.uploadStatus,
       uploadError: result.uploadError,
+    });
+  });
+
+  // ── Registrar pago (FEP #251 S7): emite el REC del pago de una factura PPD ──
+  handlers.set("fintecia_registrar_pago", async (input) => {
+    const emisorRfc = String(input.emisorRfc ?? "").trim().toUpperCase();
+    const facturaPpdUuid = String(input.facturaPpdUuid ?? "").trim();
+    const emitidosStore =
+      deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
+
+    // Resuelve la factura PPD emitida LOCALMENTE (el mismo store donde
+    // `procesarCfdiEmitido` la guardó) para derivar régimen/exportación/lugar
+    // de expedición, que no viven en el schema del tool (igual que el endpoint
+    // webapp `/api/registrar-pago`).
+    const factura = facturaPpdUuid
+      ? await findFacturaPpd(emitidosStore, facturaPpdUuid)
+      : null;
+    if (!factura) {
+      throw new Error(
+        `No se encontró la factura PPD ${facturaPpdUuid} para registrar el pago.`,
+      );
+    }
+
+    // Razón social EXACTA del emisor (perfil fiscal) — best-effort, igual que
+    // `cfdi_emitir`; si no está, `registrarPago` cae al CN del CSD.
+    const emisorNombre = await resolverRazonSocial(
+      () => readClient.readRaw("/api/v1/mcp/profile"),
+      emisorRfc,
+    );
+
+    // Normaliza fecha "YYYY-MM-DD" (input date) a la precisión de segundos que
+    // exige el SAT para FechaPago — mismo criterio que `/api/registrar-pago`.
+    const fechaPagoRaw = String(input.fechaPago ?? "").trim();
+    const fechaPago = /^\d{4}-\d{2}-\d{2}$/.test(fechaPagoRaw)
+      ? `${fechaPagoRaw}T00:00:00`
+      : fechaPagoRaw;
+
+    // Idempotencia por pago: un retry del mismo pago hace replay (no re-emite
+    // el REC); un pago distinto (fecha/monto/forma) obtiene su propio key.
+    const idempotencyKey = `pago:${facturaPpdUuid}:${fechaPago}:${String(input.formaDePagoP ?? "")}:${Number(input.monto)}`;
+
+    const result = await registrarPago(
+      {
+        emisorRfc,
+        emisorRegimenFiscal: factura.emisorRegimenFiscal,
+        ...(emisorNombre ? { emisorNombre } : {}),
+        facturaPpdUuid,
+        idempotencyKey,
+        pago: {
+          fechaPago,
+          formaDePagoP: String(input.formaDePagoP ?? ""),
+          monedaP: String(input.monedaP ?? "MXN"),
+          monto: Number(input.monto),
+          ...(input.numOperacion != null
+            ? { numOperacion: String(input.numOperacion) }
+            : {}),
+          ...(input.tipoCambioP != null
+            ? { tipoCambioP: Number(input.tipoCambioP) }
+            : {}),
+        },
+        exportacion: factura.exportacion ?? "01",
+        lugarExpedicion: factura.lugarExpedicion ?? "",
+      },
+      {
+        loadFiel: (rfc, tipo) => fielProvider.load(rfc, tipo),
+        loadFacturaPpd: makeLoadFacturaPpd(emitidosStore),
+        pagosPrevios: makePagosPrevios(emitidosStore),
+        stamp: makeStampViaBackend({
+          baseUrl: deps.uploadBaseUrl ?? "",
+          taxpayerRfc: emisorRfc,
+          getAuthToken: deps.getAuthToken ?? (async () => null),
+          fetchFn: deps.fetchFn,
+        }),
+        emitidosStore,
+        idempotency: deps.idempotencyStore ?? new FileIdempotencyStore(),
+        nextFolio: (rfc) => folioStore.nextFolio(rfc),
+      },
+    );
+
+    if (result.idempotentReplay) {
+      return json({ idempotentReplay: true, uuid: result.uuid });
+    }
+    return json({
+      idempotentReplay: false,
+      uuid: result.uuid,
+      status: "timbre_ok",
+      facturaPpdUuid,
+      localPath: result.localPath,
     });
   });
 

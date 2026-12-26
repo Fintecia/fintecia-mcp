@@ -350,6 +350,42 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { destructiveHint: true },
   },
+  {
+    name: "fintecia_registrar_pago",
+    description:
+      "Registrar un pago (emite el REC / complemento de pago) de una factura PPD " +
+      "ya emitida: sign with the LOCAL CSD, stamp via a PAC, save the stamped XML " +
+      "locally and return the REC UUID. Derives numParcialidad / impSaldoAnt / " +
+      "impSaldoInsoluto from the invoice total and prior payments — never from the " +
+      "caller. The facturaPpdUuid must already exist in the local issued-invoices " +
+      "store (use fintecia_local_search or the webapp list of PPD invoices first). " +
+      "Rejects overpayment (monto > remaining balance).",
+    inputSchema: z.object({
+      emisorRfc: z
+        .string()
+        .describe("RFC de la e-firma/CSD local a usar para firmar el REC (clave del FielProvider)."),
+      facturaPpdUuid: z
+        .string()
+        .describe("UUID de la factura PPD que se está pagando (IdDocumento del REC)."),
+      fechaPago: z
+        .string()
+        .describe("Fecha del pago (YYYY-MM-DD o YYYY-MM-DDTHH:mm:ss)."),
+      formaDePagoP: z
+        .string()
+        .describe("Forma de pago del REC (catálogo c_FormaPago)."),
+      monedaP: z.string().describe("Moneda del pago (ej. MXN)."),
+      monto: z.number().positive().describe("Monto del pago (mayor a 0)."),
+      numOperacion: z
+        .string()
+        .optional()
+        .describe("Número de operación bancaria del pago (opcional)."),
+      tipoCambioP: z
+        .number()
+        .optional()
+        .describe("Tipo de cambio del pago (opcional)."),
+    }),
+    annotations: { destructiveHint: true },
+  },
 
   // ── Catálogo de clientes (receptores) ──────────────────────────────────
   {
