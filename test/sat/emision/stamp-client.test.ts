@@ -113,4 +113,24 @@ describe("makeStampViaBackend (S6: timbra vía backend)", () => {
 
     await expect(stamp(XML_SELLADO)).rejects.toThrow(/HTTP 500/);
   });
+
+  it("surfacea el error del PAC cuando el backend responde 502 con body", async () => {
+    const fetchFn = jest.fn(async () =>
+      okResponse(
+        { ok: false, error: "cefidia rechazó el documento: CFDI40139: El campo Nombre del emisor" },
+        false,
+        502,
+      ),
+    );
+
+    const stamp = makeStampViaBackend({
+      baseUrl: BASE_URL,
+      taxpayerRfc: RFC,
+      getAuthToken: async () => "token",
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await expect(stamp(XML_SELLADO)).rejects.toThrow(/CFDI40139/);
+    await expect(stamp(XML_SELLADO)).rejects.toThrow(/El campo Nombre del emisor/);
+  });
 });
