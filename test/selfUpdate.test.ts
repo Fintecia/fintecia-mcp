@@ -106,13 +106,15 @@ describe("fetchReleaseInfo", () => {
 });
 
 describe("installBinary", () => {
-  test("escribe el binario nuevo y reemplaza el target sin dejar temporales", () => {
+  test("escribe el binario nuevo y conserva el respaldo .old", () => {
     const dir = mkdtempSync(join(tmpdir(), "selfupdate-"));
     try {
       const target = join(dir, "fintecia-mcp-linux-x64");
       writeFileSync(target, "old-binary");
       installBinary(Buffer.from("new-binary"), target);
       expect(readFileSync(target, "utf8")).toBe("new-binary");
+      // El respaldo .old queda para recuperación manual.
+      expect(readFileSync(`${target}.old`, "utf8")).toBe("old-binary");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

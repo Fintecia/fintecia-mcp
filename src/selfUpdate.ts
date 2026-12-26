@@ -130,12 +130,13 @@ export async function downloadBinary(
 }
 
 /**
- * Reemplaza `target` con `tmp` dejando un respaldo `.old`. El binario actual se
- * renombra a `.old` primero (en Windows el `.exe` en ejecución no se puede
- * pisar pero sí renombrar; en POSIX además deja una copia para rollback manual
- * si el binario nuevo resultara roto). Si el renombrado del nuevo falla, se
- * restaura el respaldo y se relanza el error — nunca se deja el path sin
- * binario. El proceso en curso sigue vivo en ambos casos.
+ * Reemplaza `target` con `tmp` dejando un respaldo `.old` retenido para
+ * recuperación manual. El binario actual se renombra a `.old` primero (en
+ * Windows el `.exe` en ejecución no se puede pisar pero sí renombrar). Si el
+ * renombrado del nuevo falla, se restaura el respaldo y se relanza el error.
+ * En éxito el respaldo `.old` se CONSERVA: si el release nuevo resultara roto
+ * al arrancar, el usuario puede restaurar la versión anterior renombrando
+ * `.old` a mano. El proceso en curso sigue vivo.
  */
 export function swapBinary(tmp: string, target: string): void {
   const backup = `${target}.old`;
@@ -159,14 +160,8 @@ export function swapBinary(tmp: string, target: string): void {
     }
     throw err;
   }
-  // Limpieza best-effort del respaldo (puede quedar bloqueado en Windows).
-  if (backedUp) {
-    try {
-      rmSync(backup, { force: true });
-    } catch {
-      // el .old queda para el próximo arranque.
-    }
-  }
+  // El respaldo `.old` se conserva (recuperación manual). El próximo update lo
+  // pisa con el binario de esa versión, así nunca hay más de un respaldo.
 }
 
 /** Escribe `bytes` a un temp en el mismo dir de `target` y lo renombra encima. */
