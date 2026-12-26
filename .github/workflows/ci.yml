@@ -83,6 +83,9 @@ jobs:
       - name: Emission single-source guard
         run: bash scripts/check-emision-single-source.sh
 
+      - name: Recurring single-source guard
+        run: bash scripts/check-recurring-single-source.sh
+
   # A release tag MUST point to a commit already merged to main. Cheap local
   # check (no API call): fail if the tag commit is not an ancestor of main.
   verify-tag-on-main:

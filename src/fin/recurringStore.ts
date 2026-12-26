@@ -81,8 +81,6 @@ export interface RecurringStore {
   setAutoEmit(receptorRfc: string, autoEmit: boolean): Promise<RecurringState>;
 }
 
-const EMPTY: RecurringState = { confirmed: [], ignored: [], emitted: [] };
-
 function defaultFile(): string {
   return path.join(os.homedir(), ".fintecia", "mcp", "recurring.json");
 }
@@ -100,7 +98,10 @@ export class FileRecurringStore implements RecurringStore {
         emitted: Array.isArray(parsed.emitted) ? parsed.emitted : [],
       };
     } catch {
-      return EMPTY;
+      // Objeto FRESCO: los mutadores (confirm/ignore/markEmitted) reasignan o
+      // mutan el estado devuelto; devolver una constante compartida contamina
+      // instancias y tests.
+      return { confirmed: [], ignored: [], emitted: [] };
     }
   }
 

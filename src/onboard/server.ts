@@ -31,7 +31,8 @@ import { emitirFactura } from "../sat/emision/emitirFactura.js";
 import { resolverRazonSocial } from "../sat/emision/emisorProfile.js";
 import { makeStampViaBackend } from "../sat/emision/stamp-client.js";
 import { FileEmitidosStore } from "../sat/emision/emitidos-store.js";
-import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "../fin/recurringStore.js";
+import { FileRecurringStore, type RecurringStore } from "../fin/recurringStore.js";
+import { recurringAction, RecurringNotFoundError, type RecurringActionInput } from "../fin/recurringAction.js";
 import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "../fin/ignoredCandidates.js";
 import { driftExceeds } from "../fin/autoEmit.js";
 import { FileFolioStore } from "../fin/folioStore.js";
@@ -49,7 +50,7 @@ import {
 import { KeychainFielProvider } from "../sat/keychainFielProvider.js";
 import { signNonce } from "../sat/efirma-sign.js";
 import { premiumUnlock } from "./premium.js";
-import { premiumUnlockRoute, remindersRoute } from "./routes.js";
+import { premiumUnlockRoute, remindersRoute, recurringActionRoute } from "./routes.js";
 import type { FielStore, CredencialTipo } from "../fiel/store.js";
 import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from "../auth/firebaseConfig.js";
 import { SessionStore, type AuthSession } from "../auth/session.js";
@@ -1180,60 +1181,12 @@ export async function startOnboardServer(
           return;
         }
         if (req.method === "POST" && req.url === "/api/recurring-action") {
-          try {
-            const raw = await readBody(req);
-            const body = JSON.parse(raw) as {
-              action?: string;
-              receptorRfc?: string;
-              emisorRfc?: string;
-              intervalDays?: number;
-              averageAmount?: number;
-              lastDate?: string;
-              prefill?: unknown;
-              autoEmit?: boolean;
-            };
-            const receptorRfc = (body.receptorRfc ?? "").toUpperCase();
-            if (body.action === "confirm") {
-              const state = await recurring.confirm({
-                receptorRfc,
-                emisorRfc: (body.emisorRfc ?? "").toUpperCase(),
-                intervalDays: Number(body.intervalDays ?? 0),
-                averageAmount: Number(body.averageAmount ?? 0),
-                lastDate: String(body.lastDate ?? ""),
-                confirmedAt: new Date().toISOString(),
-                prefill: body.prefill as RecurringInvoicePrefill | undefined,
-                autoEmit: body.autoEmit === true,
-              });
-              send(200, { ok: true, confirmed: state.confirmed });
-            } else if (body.action === "ignore") {
-              const state = await recurring.ignore(receptorRfc);
-              send(200, { ok: true, ignored: state.ignored });
-            } else if (body.action === "toggle-autoEmit") {
-              // FEP #251 T3: prende/apaga el auto-emit de una factura confirmada.
-              const state = await recurring.setAutoEmit(receptorRfc, body.autoEmit === true);
-              send(200, { ok: true, confirmed: state.confirmed });
-            } else if (body.action === "edit") {
-              // FEP #251 T3: resolución de drift — actualiza el monto promedio
-              // (conserva el prefill ya persistido) vía `confirm`.
-              const state = await recurring.load();
-              const existing = state.confirmed.find((c) => c.receptorRfc === receptorRfc);
-              if (!existing) {
-                send(404, { ok: false, error: "factura no confirmada" });
-                return;
-              }
-              const amount = Number(body.averageAmount);
-              const updated = {
-                ...existing,
-                averageAmount: Number.isFinite(amount) ? amount : existing.averageAmount,
-              };
-              const next = await recurring.confirm(updated);
-              send(200, { ok: true, confirmed: next.confirmed });
-            } else {
-              send(400, { ok: false, error: "invalid action" });
-            }
-          } catch (err) {
-            send(500, { ok: false, error: (err as Error).message });
-          }
+          // Contrato HTTP extraído (400/404/500) en `recurringActionRoute`.
+          const result = await recurringActionRoute({
+            readBody: () => readBody(req),
+            run: (input) => recurringAction(recurring, input),
+          });
+          send(result.status, result.body);
           return;
         }
 
