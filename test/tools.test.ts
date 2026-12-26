@@ -20,6 +20,7 @@ describe("tool registry", () => {
     expect(destructive).toEqual([
       "cfdi_download",
       "cfdi_emitir",
+      "fintecia_registrar_pago",
       "fintecia_client_create",
       "fintecia_client_update",
       "fintecia_client_delete",
@@ -36,7 +37,7 @@ describe("tool registry", () => {
     expect(missingReadOnly).toEqual([]);
   });
 
-  test("registry exposes the 26 expected tools", () => {
-    expect(TOOLS.length).toBe(26);
+  test("registry exposes the 27 expected tools", () => {
+    expect(TOOLS.length).toBe(27);
   });
 });
