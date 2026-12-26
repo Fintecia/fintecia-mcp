@@ -70,11 +70,19 @@ export async function recurringAction(
       if (!existing) {
         throw new RecurringNotFoundError();
       }
+      // Sin monto → conservar el existente (no-op sobre el promedio).
+      if (input.averageAmount === undefined) {
+        return store.confirm({ ...existing });
+      }
+      // Monto provisto pero no numérico → rechazar con error claro, NO
+      // "éxito silencioso" (antes Number.isFinite lo ignoraba y reportaba ok).
       const amount = Number(input.averageAmount);
-      return store.confirm({
-        ...existing,
-        averageAmount: Number.isFinite(amount) ? amount : existing.averageAmount,
-      });
+      if (!Number.isFinite(amount)) {
+        throw new Error(
+          `averageAmount inválido para edit: ${String(input.averageAmount)}`,
+        );
+      }
+      return store.confirm({ ...existing, averageAmount: amount });
     }
 
     // Sin default, una acción desconocida devolvía `undefined` en runtime y el

@@ -91,6 +91,23 @@ describe("recurringAction (orquestación compartida)", () => {
     expect(state.confirmed[0].averageAmount).toBe(1000);
   });
 
+  it("edit con monto no numérico lanza (no reporta éxito silencioso)", async () => {
+    await recurringAction(store, {
+      action: "confirm",
+      receptorRfc: RFC,
+      emisorRfc: "EKU9003173C9",
+      averageAmount: 1000,
+    });
+    await expect(
+      recurringAction(store, {
+        action: "edit",
+        receptorRfc: RFC,
+        // @ts-expect-error string no numérico, a propósito
+        averageAmount: "2.500,00",
+      }),
+    ).rejects.toThrow(/averageAmount inválido/);
+  });
+
   it("edit de una factura no confirmada lanza RecurringNotFoundError", async () => {
     await expect(
       recurringAction(store, { action: "edit", receptorRfc: RFC, averageAmount: 1 }),
