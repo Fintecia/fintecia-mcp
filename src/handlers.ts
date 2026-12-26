@@ -10,7 +10,8 @@ import {
 import { UploadClient, type UploadRejection } from "./sat/upload.js";
 import { extractoFromXml, unzipBase64Zip } from "./sat/ingest.js";
 import { createAutoDownloadTrigger } from "./sat/autoDownloadTrigger.js";
-import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "./config.js";
+import { readAutoDownloadSettings, type AutoDownloadSettings } from "./config.js";
+import { autoDownloadAction } from "./sat/autoDownloadAction.js";
 import { startAutoDownload, type AutoDownloadLoop } from "./sat/autoDownload.js";
 import type { CifradoBinario } from "./sat/cifrado.js";
 import {
@@ -433,35 +434,19 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   });
 
   handlers.set("fintecia_auto_download", async (input) => {
-    const controller = deps.autoDownload;
-    if (!controller) {
-      return json({ ok: false, error: "auto-descarga no disponible" });
-    }
-    // Acción: descarga inmediata (default T-1) — dispara el trigger del
-    // controller (issue #257). Devuelve el estado posterior al arranque.
-    if (input.action === "run-now") {
-      const rfc = typeof input.rfc === "string" ? input.rfc : undefined;
-      await controller.runNow(rfc);
-      return json({ ok: true, started: true, status: controller.getStatus() });
-    }
-    // Acción: estado + historial reciente (idle/running + última corrida).
-    if (input.action === "status") {
-      return json({ ok: true, status: controller.getStatus() });
-    }
-    // SET frecuencia global.
-    if (input.frequencyHours !== undefined && input.rfc === undefined) {
-      const settings = setAutoDownloadFrequency(Number(input.frequencyHours));
-      controller.apply(settings);
-      return json({ ok: true, autoDownload: settings });
-    }
-    // SET enabled para un RFC.
-    if (input.rfc !== undefined && input.enabled !== undefined) {
-      const settings = setAutoDownloadEnabled(String(input.rfc), input.enabled === true);
-      controller.apply(settings);
-      return json({ ok: true, autoDownload: settings });
-    }
-    // GET: devuelve los settings actuales.
-    return json({ ok: true, autoDownload: controller.getSettings() });
+    // La orquestación (run-now/status/set-frequency/set-enabled/get) vive UNA
+    // vez en `autoDownloadAction()` — el tool es un adapter fino.
+    const result = await autoDownloadAction(deps.autoDownload, {
+      action:
+        input.action === "run-now" || input.action === "status"
+          ? (input.action as "run-now" | "status")
+          : undefined,
+      rfc: typeof input.rfc === "string" ? input.rfc : undefined,
+      enabled: typeof input.enabled === "boolean" ? input.enabled : undefined,
+      frequencyHours:
+        typeof input.frequencyHours === "number" ? input.frequencyHours : undefined,
+    });
+    return json(result);
   });
 
   handlers.set("fintecia_tax_summary", async (input) => {
