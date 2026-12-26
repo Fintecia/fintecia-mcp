@@ -157,12 +157,13 @@ describe("selfUpdateBinary", () => {
     expect(swap).not.toHaveBeenCalled();
   });
 
-  test("no-op cuando el sha256 no coincide (integridad no negociable)", async () => {
+  test("descarta y avisa cuando el sha256 no coincide (integridad no negociable)", async () => {
     const swap = jest.fn();
     const notify = jest.fn();
     await selfUpdateBinary(deps({ hash: () => "f".repeat(64), swap, notify }));
     expect(swap).not.toHaveBeenCalled();
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect((notify.mock.calls[0][0] as string)).toContain("sha256");
   });
 
   test("feliz: descarga, verifica, reemplaza y notifica", async () => {
@@ -183,13 +184,23 @@ describe("selfUpdateBinary", () => {
     expect(writeLastCheck).toHaveBeenCalledWith(1_000_000);
   });
 
-  test("no-op si el swap tira (best-effort, nunca surfasea)", async () => {
+  test("avisa (no tira) si el swap falla", async () => {
     const swap = jest.fn(() => {
       throw new Error("boom");
     });
     const notify = jest.fn();
     const ok = await selfUpdateBinary(deps({ swap, notify }));
     expect(ok).toBe(false);
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect((notify.mock.calls[0][0] as string)).toContain("auto-actualizar");
+  });
+
+  test("avisa con hint de descarga manual si falla la descarga", async () => {
+    const download = jest.fn(async () => null);
+    const notify = jest.fn();
+    const ok = await selfUpdateBinary(deps({ download, notify }));
+    expect(ok).toBe(false);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect((notify.mock.calls[0][0] as string)).toContain("github.com/Fintecia/fintecia-mcp/releases");
   });
 });

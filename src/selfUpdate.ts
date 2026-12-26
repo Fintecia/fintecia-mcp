@@ -130,31 +130,42 @@ export async function downloadBinary(
 }
 
 /**
- * Renombra atómicamente `tmp` sobre `target`. En POSIX `rename` sobre un
- * ejecutable en ejecución es atómico (el proceso sigue con su inode). En
- * Windows el `.exe` en ejecución no se puede pisar pero sí renombrar: se mueve
- * a `.old`, se escribe el nuevo y se limpia el `.old` best-effort.
+ * Reemplaza `target` con `tmp` dejando un respaldo `.old`. El binario actual se
+ * renombra a `.old` primero (en Windows el `.exe` en ejecución no se puede
+ * pisar pero sí renombrar; en POSIX además deja una copia para rollback manual
+ * si el binario nuevo resultara roto). Si el renombrado del nuevo falla, se
+ * restaura el respaldo y se relanza el error — nunca se deja el path sin
+ * binario. El proceso en curso sigue vivo en ambos casos.
  */
-export function swapBinary(
-  tmp: string,
-  target: string,
-  platform: NodeJS.Platform = process.platform,
-): void {
-  if (platform === "win32") {
-    const old = `${target}.old`;
-    try {
-      renameSync(target, old);
-    } catch {
-      // target inexistente o no renombrable: intenta el rename directo abajo.
-    }
+export function swapBinary(tmp: string, target: string): void {
+  const backup = `${target}.old`;
+  let backedUp = false;
+  try {
+    renameSync(target, backup);
+    backedUp = true;
+  } catch {
+    // target inexistente (primera instalación): no hay qué respaldar.
+  }
+  try {
     renameSync(tmp, target);
-    try {
-      rmSync(old, { force: true });
-    } catch {
-      // el .old puede quedar bloqueado; se limpia en el próximo arranque.
+  } catch (err) {
+    // Rollback: si habíamos movido el binario actual, lo restauramos.
+    if (backedUp) {
+      try {
+        renameSync(backup, target);
+      } catch {
+        // best-effort; no hay más por hacer.
+      }
     }
-  } else {
-    renameSync(tmp, target);
+    throw err;
+  }
+  // Limpieza best-effort del respaldo (puede quedar bloqueado en Windows).
+  if (backedUp) {
+    try {
+      rmSync(backup, { force: true });
+    } catch {
+      // el .old queda para el próximo arranque.
+    }
   }
 }
 
@@ -260,23 +271,45 @@ export async function selfUpdateBinary(
 
   if (!isNewerVersion(installed, release.version)) return false;
 
+  // A partir de acá hay una versión nueva. Cualquier fallo para instalarla
+  // vuelve a un aviso visible (nunca silencio), igual que el `checkForUpdate`
+  // original que señalaba "descargá el binario nuevo".
+  const fallbackHint =
+    `hay una versión nueva (v${installed} → v${release.version}) pero no se pudo ` +
+    `auto-actualizar. Descargá el binario desde github.com/Fintecia/fintecia-mcp/releases.`;
+
   const assetName = resolved.assetName();
-  if (!assetName) return false;
-  const asset = release.assets.find((a) => a.name === assetName);
-  if (!asset) return false;
+  const asset = assetName ? release.assets.find((a) => a.name === assetName) : undefined;
+  if (!asset) {
+    resolved.notify(fallbackHint);
+    return false;
+  }
 
   const target = resolved.executablePath();
-  if (!target) return false;
+  if (!target) {
+    resolved.notify(fallbackHint);
+    return false;
+  }
 
   const bytes = await resolved.download(asset.url);
-  if (!bytes) return false;
+  if (!bytes) {
+    resolved.notify(fallbackHint);
+    return false;
+  }
 
   // Integridad no negociable (S2): descartar si el hash no coincide.
-  if (resolved.hash(bytes) !== asset.sha256) return false;
+  if (resolved.hash(bytes) !== asset.sha256) {
+    resolved.notify(
+      `no se pudo verificar la integridad de la actualización v${release.version} ` +
+        `(sha256 no coincide); se descartó y quedó el binario actual.`,
+    );
+    return false;
+  }
 
   try {
     resolved.swap(bytes, target);
   } catch {
+    resolved.notify(fallbackHint);
     return false;
   }
 
