@@ -21,7 +21,8 @@ import {
 import { readCfdiXml, searchEntries } from "../fin/readLocal.js";
 import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { deriveClientCandidates, filterCandidates } from "../fin/clientCandidates.js";
-import { readAutoDownloadSettings, setAutoDownloadEnabled, setAutoDownloadFrequency, type AutoDownloadSettings } from "../config.js";
+import { readAutoDownloadSettings } from "../config.js";
+import { autoDownloadAction } from "../sat/autoDownloadAction.js";
 import type { AutoDownloadController, TelemetryEmitter } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
@@ -1747,20 +1748,16 @@ export async function startOnboardServer(
           return;
         }
 
-        // Auto-descarga (GET read / POST update). El POST persiste la config en
-        // el archivo y re-aplica el loop (stop → start) vía el controlador.
-        // Issue #257: el POST además acepta `action: run-now` (descarga
-        // inmediata) y `action: status`; el GET devuelve también el estado.
+        // Auto-descarga (GET read / POST update). La orquestación
+        // (run-now/status/set-frequency/set-enabled/get) vive UNA vez en
+        // `autoDownloadAction()` — el endpoint es un adapter fino.
         if (req.url === "/api/auto-download" && (req.method === "GET" || req.method === "POST")) {
           if (!session.idToken) {
             send(401, { ok: false, error: "inicia sesión primero (Google)" });
             return;
           }
           if (req.method === "GET") {
-            send(200, {
-              autoDownload: readAutoDownloadSettings(),
-              status: autoDownload?.getStatus() ?? null,
-            });
+            send(200, await autoDownloadAction(autoDownload, {}));
             return;
           }
           try {
@@ -1770,32 +1767,16 @@ export async function startOnboardServer(
               frequencyHours?: number;
               action?: string;
             };
-            // Descarga inmediata (#257): dispara el trigger del controller.
-            if (body.action === "run-now") {
-              if (!autoDownload) {
-                send(200, { ok: false, error: "auto-descarga no disponible" });
-                return;
-              }
-              await autoDownload.runNow(body.rfc);
-              send(200, { ok: true, started: true, status: autoDownload.getStatus() });
-              return;
-            }
-            // Estado + historial (issue #257).
-            if (body.action === "status") {
-              send(200, { ok: true, status: autoDownload?.getStatus() ?? null });
-              return;
-            }
-            let settings: AutoDownloadSettings;
-            if (body.rfc !== undefined && body.enabled !== undefined) {
-              settings = setAutoDownloadEnabled(body.rfc, body.enabled === true);
-            } else if (body.frequencyHours !== undefined) {
-              settings = setAutoDownloadFrequency(Number(body.frequencyHours));
-            } else {
-              send(400, { ok: false, error: "rfc+enabled o frequencyHours requeridos" });
-              return;
-            }
-            autoDownload?.apply(settings);
-            send(200, { autoDownload: settings, status: autoDownload?.getStatus() ?? null });
+            const result = await autoDownloadAction(autoDownload, {
+              action:
+                body.action === "run-now" || body.action === "status"
+                  ? body.action
+                  : undefined,
+              rfc: body.rfc,
+              enabled: body.enabled,
+              frequencyHours: body.frequencyHours,
+            });
+            send(200, result);
           } catch (err) {
             send(400, { ok: false, error: (err as Error).message });
           }
