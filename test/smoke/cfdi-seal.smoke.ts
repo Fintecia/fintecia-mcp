@@ -12,6 +12,10 @@ import {
   extractTimbreFiscalDigitalXml,
   verifySignature,
 } from "../../src/sat/cfdi/seal.js";
+import { Credential } from "@nodecfdi/credentials/node";
+import { generateCfdiXml } from "../../src/sat/emision/generator.js";
+import { sealCfdi } from "../../src/sat/emision/seal.js";
+import { buildCadenaOriginal } from "../../src/sat/emision/cadena-origen.js";
 
 const SEAL = path.resolve("test/fixtures/seal");
 
@@ -51,3 +55,58 @@ if (!paired.startsWith("<tfd:TimbreFiscalDigital") || !paired.endsWith("</tfd:Ti
 }
 
 console.log("OK: cfdi selloSAT seam (verifySignature crypto + tamper rejection + TFD extraction)");
+
+// 5. Factura global (FEP #267): sella un XML CON InformacionGlobal y el sello
+//    verifica contra la cadena original que INCLUYE el nodo. Si el nodo quedara
+//    fuera de la cadena, el sello no verificaría (bug posicional).
+const CER = readFileSync(path.resolve("test/fixtures/fiel.cer"), "utf8");
+const KEY = readFileSync(path.resolve("test/fixtures/fiel.key"), "utf8");
+const emisorCredential = Credential.create(CER, KEY, "test-password");
+
+const globalXml = generateCfdiXml({
+  serie: "A",
+  folio: "1",
+  fecha: "2026-12-02T12:00:00",
+  formaPago: "03",
+  metodoPago: "PUE",
+  moneda: "MXN",
+  exportacion: "01",
+  lugarExpedicion: "97000",
+  emisor: { rfc: "XAXX010101000", nombre: "FINTECIA SA DE CV", regimenFiscal: "621" },
+  receptor: {
+    rfc: "XAXX010101000",
+    nombre: "PUBLICO EN GENERAL",
+    codigoPostal: "97000",
+    regimenFiscalReceptor: "616",
+    usoCfdi: "S01",
+  },
+  conceptos: [
+    {
+      claveProdServ: "84111500",
+      cantidad: 2,
+      claveUnidad: "E48",
+      descripcion: "Venta al publico en general",
+      valorUnitario: 1000,
+      objetoImp: "02",
+      traslados: [
+        { impuesto: "002", tipoFactor: "Tasa", tasaOCuota: 0.16, base: 2000, importe: 320 },
+      ],
+    },
+  ],
+  noCertificado: "00001000000000000001",
+  certificado: "MIIBkTCB+w==",
+  informacionGlobal: { periodicidad: "05", meses: "13", año: "2026" },
+});
+
+const sealedGlobal = sealCfdi(globalXml, emisorCredential);
+const m = sealedGlobal.match(/Sello="([^"]+)"/);
+if (!m) {
+  throw new Error("la factura global sellada no trae Sello");
+}
+const cadenaGlobal = buildCadenaOriginal(globalXml);
+const signatureGlobal = Buffer.from(m[1], "base64").toString("binary");
+if (!emisorCredential.verify(cadenaGlobal, signatureGlobal, "sha256")) {
+  throw new Error("el sello de la factura global no verifica contra su cadena original");
+}
+
+console.log("OK: cfdi-seal factura global (InformacionGlobal incluido en cadena original)");

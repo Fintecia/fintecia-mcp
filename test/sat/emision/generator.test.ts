@@ -7,6 +7,8 @@ import {
   generateCfdiXml,
 } from "../../../src/sat/emision/generator.js";
 import type { FacturaInput } from "../../../src/sat/emision/types.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 const input: FacturaInput = {
   serie: "A",
@@ -186,5 +188,84 @@ describe("generateCfdiXml (T4)", () => {
     );
     expect(out).toContain('TotalImpuestosRetenidos="200.00"');
     expect(out).toContain('Total="2120.00"'); // 2000 + 320 (IVA) - 200 (ISR)
+  });
+
+  describe("informacionGlobal (FEP #267, S1)", () => {
+    const globalInput: FacturaInput = {
+      ...input,
+      receptor: {
+        rfc: "XAXX010101000",
+        nombre: "PUBLICO EN GENERAL",
+        codigoPostal: "97000",
+        regimenFiscalReceptor: "616",
+        usoCfdi: "S01",
+      },
+      informacionGlobal: { periodicidad: "05", meses: "01", año: "2026" },
+    };
+
+    it("renderiza <cfdi:InformacionGlobal/> como PRIMER hijo de Comprobante", () => {
+      const out = generateCfdiXml(globalInput);
+      expect(out).toContain(
+        '<cfdi:InformacionGlobal Periodicidad="05" Meses="01" Año="2026"/>',
+      );
+      // Primer hijo: entre el cierre del tag Comprobante y <cfdi:Emisor>.
+      const idxInfo = out.indexOf("<cfdi:InformacionGlobal");
+      const idxEmisor = out.indexOf("<cfdi:Emisor");
+      expect(idxInfo).toBeGreaterThan(-1);
+      expect(idxEmisor).toBeGreaterThan(idxInfo);
+    });
+
+    it("serializa Meses como UN único código de 2 dígitos (no lista)", () => {
+      const out = generateCfdiXml(globalInput);
+      expect(out).toContain('Meses="01"');
+      expect(out).not.toContain('Meses="01 ');
+    });
+
+    it("no emite el nodo cuando informacionGlobal está ausente", () => {
+      const out = generateCfdiXml(input);
+      expect(out).not.toContain("InformacionGlobal");
+    });
+
+    it("golden XML byte a byte (S4, factura global bimestral)", () => {
+      const goldenInput: FacturaInput = {
+        serie: "A",
+        folio: "1",
+        fecha: "2026-12-02T12:00:00",
+        formaPago: "03",
+        metodoPago: "PUE",
+        moneda: "MXN",
+        exportacion: "01",
+        lugarExpedicion: "97000",
+        emisor: { rfc: "XAXX010101000", nombre: "FINTECIA SA DE CV", regimenFiscal: "621" },
+        receptor: {
+          rfc: "XAXX010101000",
+          nombre: "PUBLICO EN GENERAL",
+          codigoPostal: "97000",
+          regimenFiscalReceptor: "616",
+          usoCfdi: "S01",
+        },
+        conceptos: [
+          {
+            claveProdServ: "84111500",
+            cantidad: 2,
+            claveUnidad: "E48",
+            descripcion: "Venta al publico en general",
+            valorUnitario: 1000,
+            objetoImp: "02",
+            traslados: [
+              { impuesto: "002", tipoFactor: "Tasa", tasaOCuota: 0.16, base: 2000, importe: 320 },
+            ],
+          },
+        ],
+        noCertificado: "00001000000000000001",
+        certificado: "-----BEGIN CERTIFICATE-----\nMIIBkTCB+w==\n-----END CERTIFICATE-----",
+        informacionGlobal: { periodicidad: "05", meses: "13", año: "2026" },
+      };
+      const expected = readFileSync(
+        path.resolve(process.cwd(), "test/fixtures/cfdi-global-40.xml"),
+        "utf8",
+      );
+      expect(generateCfdiXml(goldenInput)).toBe(expected);
+    });
   });
 });

@@ -13,6 +13,7 @@ import type {
   FacturaInput,
   ConceptoInput,
   TrasladoInput,
+  InformacionGlobalInput,
 } from './types.js';
 
 /** Escapa entidades XML en contenido/atributos. */
@@ -49,9 +50,7 @@ export function certificadoToBase64(cert: string): string {
 /** importe de un concepto = cantidad × valorUnitario. */
 export function conceptoImporte(c: ConceptoInput): number {
   return c.cantidad * c.valorUnitario;
-}
-
-/** Suma de traslados de un concepto (0 si no hay). */
+}/** Suma de traslados de un concepto (0 si no hay). */
 export function conceptoImpuestos(c: ConceptoInput): number {
   return (c.traslados ?? []).reduce((sum, t) => sum + t.importe, 0);
 }
@@ -59,6 +58,19 @@ export function conceptoImpuestos(c: ConceptoInput): number {
 /** Suma de retenciones de un concepto (0 si no hay). */
 export function conceptoRetenciones(c: ConceptoInput): number {
   return (c.retenciones ?? []).reduce((sum, t) => sum + t.importe, 0);
+}
+
+/**
+ * Nodo `InformacionGlobal` (FEP #267): los 3 atributos son Requerido, en orden
+ * Periodicidad → Meses → Año (el mismo que usa el XSLT de la cadena original).
+ * `Meses` es un único código de 2 dígitos (el XSD `c_Meses` no es una lista).
+ */
+function renderInformacionGlobal(ig: InformacionGlobalInput): string {
+  return (
+    `<cfdi:InformacionGlobal Periodicidad="${escapeXml(ig.periodicidad)}"` +
+    ` Meses="${escapeXml(ig.meses)}"` +
+    ` Año="${escapeXml(ig.año)}"/>`
+  );
 }
 
 function renderTraslado(t: TrasladoInput): string {
@@ -199,9 +211,16 @@ export function generateCfdiXml(input: FacturaInput): string {
       ? `<cfdi:Impuestos${retAttr}${trasAttr}>${impuestosParts.join('')}</cfdi:Impuestos>`
       : '';
 
+  // InformacionGlobal va como PRIMER hijo de Comprobante (orden del XSD), antes
+  // de CfdiRelacionados/Emisor. Solo se emite si el input lo trae (factura global).
+  const informacionGlobal = input.informacionGlobal
+    ? renderInformacionGlobal(input.informacionGlobal)
+    : '';
+
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd" Version="4.0" Serie="${escapeXml(input.serie)}" Folio="${escapeXml(input.folio)}" Fecha="${escapeXml(input.fecha)}" Sello="" FormaPago="${escapeXml(input.formaPago)}" NoCertificado="${escapeXml(input.noCertificado)}" Certificado="${escapeXml(certificadoToBase64(input.certificado))}" SubTotal="${formatAmount(subtotal)}" Moneda="${escapeXml(input.moneda)}" Total="${formatAmount(total)}" TipoDeComprobante="I" Exportacion="${escapeXml(input.exportacion)}" MetodoPago="${input.metodoPago}" LugarExpedicion="${escapeXml(input.lugarExpedicion)}">`,
+    informacionGlobal,
     `<cfdi:Emisor Rfc="${escapeXml(input.emisor.rfc)}" Nombre="${escapeXml(input.emisor.nombre)}" RegimenFiscal="${escapeXml(input.emisor.regimenFiscal)}"/>`,
     `<cfdi:Receptor Rfc="${escapeXml(input.receptor.rfc)}" Nombre="${escapeXml(input.receptor.nombre)}" DomicilioFiscalReceptor="${escapeXml(input.receptor.codigoPostal)}" RegimenFiscalReceptor="${escapeXml(input.receptor.regimenFiscalReceptor)}" UsoCFDI="${escapeXml(input.receptor.usoCfdi)}"/>`,
     `<cfdi:Conceptos>${conceptos}</cfdi:Conceptos>`,

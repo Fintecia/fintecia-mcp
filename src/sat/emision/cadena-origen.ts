@@ -86,6 +86,16 @@ export function buildCadenaOriginal(xml: string): string {
   req(fields, c["@_LugarExpedicion"]);
   opt(fields, c["@_Confirmacion"]);
 
+  // InformacionGlobal (FEP #267) — va entre los atributos de Comprobante (tras
+  // Confirmacion) y CfdiRelacionados, en el orden exacto del XSLT oficial.
+  // Atributos Requerido en orden: Periodicidad → Meses → Año.
+  const informacionGlobal = c["cfdi:InformacionGlobal"] || c["InformacionGlobal"];
+  if (informacionGlobal) {
+    req(fields, informacionGlobal["@_Periodicidad"]);
+    req(fields, informacionGlobal["@_Meses"]);
+    req(fields, informacionGlobal["@_Año"]);
+  }
+
   // CfdiRelacionados (antes de Emisor, según el XSLT).
   const relacionados = toArray(
     c["cfdi:CfdiRelacionados"] || c["CfdiRelacionados"],

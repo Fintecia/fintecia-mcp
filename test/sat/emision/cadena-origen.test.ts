@@ -102,6 +102,50 @@ describe("buildCadenaOriginal — referencia independiente (CryptoSys FirmaSAT)"
   });
 });
 
+describe("buildCadenaOriginal — InformacionGlobal (FEP #267, S2)", () => {
+  // Nodo InformacionGlobal como PRIMER hijo de Comprobante (orden del XSD).
+  const XML_GLOBAL = XML.replace(
+    '>\n  <cfdi:Emisor',
+    `>\n  <cfdi:InformacionGlobal Periodicidad="05" Meses="01" Año="2026"/>\n  <cfdi:Emisor`,
+  );
+  it("incluye InformacionGlobal entre Comprobante y Emisor, orden Periodicidad→Meses→Año", () => {
+    const co = buildCadenaOriginal(XML_GLOBAL);
+    // Tras Comprobante (LugarExpedicion="97000") y ANTES del Emisor (XAXX...).
+    expect(co).toContain("97000|05|01|2026|XAXX010101000|");
+  });
+
+  it("coincide con el golden derivado del XSLT oficial", () => {
+    const co = buildCadenaOriginal(XML_GLOBAL);
+    const expected =
+      "||4.0|A|1|2026-12-02T12:00:00|03|00001000000000000001|2000.00|MXN|2320.00|I|01|PUE|97000|" +
+      "05|01|2026|" +
+      "XAXX010101000|FINTECIA|601|" +
+      "AAA010101AAA|CLIENTE|97000|601|G03|" +
+      "84111500|1.00|E48|Servicio|2000.00|2000.00|02|" +
+      "2000.00|002|Tasa|0.160000|320.00|" +
+      "2000.00|002|Tasa|0.160000|320.00|320.00||";
+    expect(co).toBe(expected);
+  });
+
+  it("la cadena SIN InformacionGlobal queda idéntica a la original (nodo ausente no emite campos)", () => {
+    expect(buildCadenaOriginal(XML)).toBe(GOLDEN);
+  });
+});
+
+describe("buildCadenaOriginal — InformacionGlobal, oráculo XSLT (FEP #267, S4)", () => {
+  // Golden derivado del XSLT oficial del SAT (cadenaoriginal_4_0.xslt): el
+  // apply-templates de cfdi:InformacionGlobal va después de los atributos de
+  // Comprobante y antes de CfdiRelacionados, con orden Periodicidad→Meses→Año.
+  // Es el cross-check externo de la posición del nodo (mismo patrón que
+  // cfdv40-min.xml → CryptoSys FirmaSAT).
+  const xml = readFixture("cfdi-global-40.xml");
+  const reference = readFixture("cfdi-global-40-cadena.txt");
+
+  it("reproduce byte a byte la cadena original con InformacionGlobal", () => {
+    expect(buildCadenaOriginal(xml)).toBe(reference);
+  });
+});
+
 describe("buildCadenaOriginal — casos ricos (retenciones, multi-concepto, relacionados)", () => {
   const xml = readFixture("cfdi-ingreso-40.xml");
 
