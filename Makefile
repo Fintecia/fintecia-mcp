@@ -1,4 +1,4 @@
-.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source check-tool-handlers test-tool-handlers check-upload-contract test-upload-contract check-telemetry-pii test-telemetry-pii check-telemetry-events test-telemetry-events
+.PHONY: help install install-webapp bump version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source check-tool-handlers test-tool-handlers check-upload-contract test-upload-contract check-telemetry-pii test-telemetry-pii check-telemetry-events test-telemetry-events
 
 # Local gate that replicates .github/workflows/ci.yml (node 22 + bun 1.4.5,
 # native — no CI runner container like the MVP). Run `make pre-push` before
@@ -21,6 +21,9 @@ install: ## Install root deps (npm ci --ignore-scripts, as CI does)
 
 install-webapp: ## Install webapp deps (npm ci, as the CI webapp job does)
 	cd webapp && npm ci
+
+bump: ## Bump package version (uso: make bump V=1.7.0)
+	bash scripts/bump-version.sh $(V)
 
 version-check: ## Validate package + webapp version parity (CI version_check)
 	node scripts/check-version.mjs
