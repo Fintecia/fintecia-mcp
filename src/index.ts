@@ -6,6 +6,7 @@ import { selfUpdateBinary } from "./selfUpdate.js";
 import { resolveVersion, isBinaryBuild } from "./version.js";
 import { checkForWebappOta } from "./ota/client.js";
 import { detectLaunchMode, shouldOpenBrowser, openBrowser } from "./launch.js";
+import { isFirstInstall } from "./telemetry/installId.js";
 
 // Installed version, read from package.json (single source of truth) in the
 // npm package, or injected at build time in the compiled binary (version.ts).
@@ -27,6 +28,13 @@ void checkForWebappOta();
 // Estado compartido (SessionStore + FileFielStore + Keychain + deps) — creado
 // UNA vez para que la webapp (HTTP) y el agente (stdio) vean la misma sesión.
 const runtime = createRuntime();
+
+// Etapa 3 del funnel (mcp_installed): se emite UNA vez, en el primer run del
+// MCP en esta máquina (cuando se acaba de crear el install-id). El resto de
+// los arranques no lo emiten; el "first" se deriva por agregación en BigQuery.
+if (isFirstInstall()) {
+  runtime.telemetry.emit("mcp_installed");
+}
 
 // La webapp se sirve SIEMPRE al arrancar el ejecutable (webapp-first): el
 // usuario puede entrar directo a http://127.0.0.1:3210 sin que un agente haya
