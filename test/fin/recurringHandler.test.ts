@@ -13,12 +13,15 @@ function text(result: { content: Array<{ type: string; text: string }> }): strin
 
 describe("fintecia_facturas_recurrentes handler (backend-backed)", () => {
   const calls: Array<{ url: string; body: unknown }> = [];
+  const events: Array<{ event: string; data?: Record<string, unknown> }> = [];
 
   function makeHandlers(body: unknown = { recurring: [] }) {
     calls.length = 0;
+    events.length = 0;
     return createHandlers({
       uploadBaseUrl: "https://api.example",
       getAuthToken: async () => "token",
+      emit: (event: string, data?: Record<string, unknown>) => events.push({ event, data }),
       fetchFn: (async (url: unknown, init?: RequestInit) => {
         calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
         return {
@@ -135,5 +138,34 @@ describe("fintecia_facturas_recurrentes handler (backend-backed)", () => {
       taxpayerRfc: "EKU9003173C9",
     });
     expect(calls[0].body).toEqual({ taxpayerRfc: "EKU9003173C9", action: "list" });
+  });
+
+  it("create emite recurring_invoice_created (S9 adopción)", async () => {
+    const handlers = makeHandlers({ recurring: { id: "r9" } });
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "create",
+      taxpayerRfc: "EKU9003173C9",
+      receptorRfc: "AAA010101AAA",
+      monto: 100,
+    });
+    expect(events.some((e) => e.event === "recurring_invoice_created" && e.data?.id === "r9")).toBe(true);
+  });
+
+  it("pause emite recurring_paused y delete emite recurring_deleted (S9)", async () => {
+    const handlers = makeHandlers({ ok: true });
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "pause",
+      taxpayerRfc: "EKU9003173C9",
+      id: "r1",
+    });
+    expect(events.some((e) => e.event === "recurring_paused" && e.data?.id === "r1")).toBe(true);
+
+    events.length = 0;
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "delete",
+      taxpayerRfc: "EKU9003173C9",
+      id: "r1",
+    });
+    expect(events.some((e) => e.event === "recurring_deleted" && e.data?.id === "r1")).toBe(true);
   });
 });

@@ -104,6 +104,12 @@ jobs:
       - name: Telemetry PII guard self-test
         run: bash scripts/test-telemetry-pii.sh
 
+      - name: Telemetry events guard (noun_verb catalog)
+        run: bash scripts/check-telemetry-events.sh
+
+      - name: Telemetry events guard self-test
+        run: bash scripts/test-telemetry-events.sh
+
   # A release tag MUST point to a commit already merged to main. Cheap local
   # check (no API call): fail if the tag commit is not an ancestor of main.
   verify-tag-on-main:

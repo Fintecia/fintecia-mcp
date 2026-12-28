@@ -19,6 +19,7 @@ import type {
   EmitirFacturaResult,
 } from "../sat/emision/emitirFactura.js";
 import { buildFacturarInputFromRecurring } from "./autoEmit.js";
+import { deriveUiState } from "./recurringUiState.js";
 import type { RecurringInvoiceWire } from "./recurringClient.js";
 
 /** Acceso al backend para el lote due + el claim atómico. */
@@ -42,6 +43,7 @@ export interface AutoEmitDeps {
   getRegimenFiscal: (emisorRfc: string) => Promise<string | null>;
   getEmisorNombre?: (emisorRfc: string) => Promise<string | null>;
   notify?: (event: string, data?: Record<string, unknown>) => void;
+  now?: () => Date;
 }
 
 export type AutoEmitStatus = "emitted" | "skip_no_prefill" | "skip_no_regimen" | "error";
@@ -63,6 +65,16 @@ export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
   const results: AutoEmitItemResult[] = [];
 
   for (const rec of due) {
+    // Modo de fallo (S9): una due emitida TARDE (fuera del buffer del mes de
+    // vencimiento) es leading indicator de churn. Se reporta y se emite igual
+    // (S13: nunca se descarta; se arrastra como CFDI propio).
+    if (deriveUiState(rec, deps.now?.() ?? new Date()) === "vencida") {
+      deps.notify?.("recurring_due_expired", {
+        id: rec.id,
+        nextDueDate: rec.nextDueDate,
+      });
+    }
+
     const regimen = await deps.getRegimenFiscal(rec.emisorRfc);
     if (!regimen) {
       deps.notify?.("auto_emit_skip", { id: rec.id, reason: "no_regimen" });

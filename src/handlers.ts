@@ -597,7 +597,11 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
         end: input.end,
         prefill,
       };
-      return json(await recurringClient.request("create", taxpayerRfc, extra));
+      const created = await recurringClient.request("create", taxpayerRfc, extra);
+      // S9 — evento de adopción: el usuario programó una recurrente.
+      const createdId = (created as { recurring?: { id?: string } })?.recurring?.id;
+      deps.emit?.("recurring_invoice_created", { id: createdId });
+      return json(created);
     }
 
     if (action === "update") {
@@ -614,9 +618,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     }
 
     // pause | resume | delete | claim → solo `id`.
-    return json(
-      await recurringClient.request(action, taxpayerRfc, { id: String(input.id ?? "") }),
-    );
+    const id = String(input.id ?? "");
+    const result = await recurringClient.request(action, taxpayerRfc, { id });
+    // S9 — modos de fallo (leading indicator de churn).
+    if (action === "pause") deps.emit?.("recurring_paused", { id });
+    if (action === "delete") deps.emit?.("recurring_deleted", { id });
+    return json(result);
   });
 
   handlers.set("fintecia_auto_download", async (input) => {

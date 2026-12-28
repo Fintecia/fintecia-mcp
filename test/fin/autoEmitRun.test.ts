@@ -151,6 +151,38 @@ describe("runAutoEmit (motor único S11)", () => {
     expect(res.results[0].status).toBe("error");
     expect(res.results[0].error).toBe("PAC unavailable");
   });
+
+  test("emite recurring_due_expired para una due vencida (buffer pasado, S9)", async () => {
+    const events: string[] = [];
+    await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: { listDue: async () => [WIRE], claim: async () => {} },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      now: () => new Date("2027-02-01T00:00:00Z"),
+      notify: (event) => {
+        events.push(event);
+      },
+    });
+    expect(events).toContain("recurring_due_expired");
+  });
+
+  test("NO emite recurring_due_expired dentro del buffer", async () => {
+    const events: string[] = [];
+    await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: { listDue: async () => [WIRE], claim: async () => {} },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      now: () => new Date("2027-01-20T00:00:00Z"),
+      notify: (event) => {
+        events.push(event);
+      },
+    });
+    expect(events).not.toContain("recurring_due_expired");
+  });
 });
 
 describe("buildFacturarInputFromRecurring", () => {
