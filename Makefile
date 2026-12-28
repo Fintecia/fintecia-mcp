@@ -1,4 +1,4 @@
-.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source check-tool-handlers test-tool-handlers check-upload-contract test-upload-contract check-telemetry-pii test-telemetry-pii
+.PHONY: help install install-webapp version-check gitleaks dep-scan lint typecheck test test-smoke smoke-binary build audit webapp ci pre-push commit-hygiene test-commit-hygiene check-single-source test-single-source check-tool-handlers test-tool-handlers check-upload-contract test-upload-contract check-telemetry-pii test-telemetry-pii check-telemetry-events test-telemetry-events
 
 # Local gate that replicates .github/workflows/ci.yml (node 22 + bun 1.4.5,
 # native — no CI runner container like the MVP). Run `make pre-push` before
@@ -103,6 +103,9 @@ pre-push: ## Full CI-equivalent gate before push (every PR job)
 	@echo "⏳ [pre-push] telemetry PII..."
 	@$(MAKE) --no-print-directory test-telemetry-pii
 	@$(MAKE) --no-print-directory check-telemetry-pii
+	@echo "⏳ [pre-push] telemetry events (catálogo noun_verb)..."
+	@$(MAKE) --no-print-directory test-telemetry-events
+	@$(MAKE) --no-print-directory check-telemetry-events
 	@echo "✅ pre-push: all MCP CI gates passed locally"
 
 commit-hygiene: ## Guard de higiene de commits públicos (sin implementación interna del backend)
@@ -131,6 +134,12 @@ check-telemetry-pii: ## Guard: la telemetría no emite material CSD/FIEL ni camp
 
 test-telemetry-pii: ## Test del guard check-telemetry-pii (exit 0/1)
 	@bash scripts/test-telemetry-pii.sh
+
+check-telemetry-events: ## Guard: la telemetría usa solo eventos noun_verb del catálogo cerrado
+	@bash scripts/check-telemetry-events.sh
+
+test-telemetry-events: ## Test del guard check-telemetry-events (exit 0/1)
+	@bash scripts/test-telemetry-events.sh
 
 test-commit-hygiene: ## Test del guard check-commit-hygiene (exit 0/1)
 	@bash scripts/test-commit-hygiene.sh

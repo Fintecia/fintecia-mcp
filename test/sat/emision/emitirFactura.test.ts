@@ -108,6 +108,30 @@ describe("emitirFactura (orquestación compartida)", () => {
     expect(emitted).toEqual([["invoice_issued", { origin: "manual", is_new_receptor: true }]]);
   });
 
+  it("etiqueta data.origin auto cuando el caller lo pide (S5)", async () => {
+    const deps = makeDeps();
+    const emitted: Array<[string, Record<string, unknown> | undefined]> = [];
+
+    const result = await emitirFactura(input, undefined, {
+      facturarDeps: {
+        loadFiel: (rfc, tipo) => deps.fielProvider.load(rfc, tipo),
+        stamp: async () => ({ uuid: UUID, xmlTimbrado: XML_TIMBRADO }),
+        emitidosStore: deps.emitidosStore,
+      },
+      folioStore: deps.folioStore,
+      idempotencyStore: deps.idempotencyStore,
+      recurringStore: deps.recurringStore,
+      emit: (event, data) => {
+        emitted.push([event, data]);
+      },
+      origin: "auto",
+      backend: {},
+    });
+
+    expect(result.idempotentReplay).toBe(false);
+    expect(emitted).toEqual([["invoice_issued", { origin: "auto", is_new_receptor: true }]]);
+  });
+
   it("IGNORA el serie/folio que manda el caller (control interno)", async () => {
     const deps = makeDeps();
     let sealedXml = "";

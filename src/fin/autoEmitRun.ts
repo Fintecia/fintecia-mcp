@@ -1,47 +1,57 @@
 /**
- * autoEmitRun.ts — FEP #251 T2: orquestación del paso de auto-emisión.
+ * autoEmitRun.ts — FEP #268 T4: motor ÚNICO de auto-emisión (S11).
  *
- * Recorre las facturas confirmadas con `autoEmit`, emite las vencidas vía
- * `facturar` con `origin: "auto"`, setea `lastEmittedDate` (idempotencia) y
- * notifica skips/errores por telemetry. Dependencias inyectables (testeable).
+ * Reemplaza el motor viejo (FEP #251) que llamaba `facturar()` directo y
+ * salteaba PDF/email/upload. Ahora:
+ *   - el scheduler cloud ya marcó `due` las recurrentes vencidas (backend);
+ *   - el MCP lee el lote `due` (aprobación explícita en batch en la webapp);
+ *   - emite cada una con `emitirFactura()` (post-timbrado completo: PDF +
+ *     email + upload del extracto, S5);
+ *   - y hace el claim atómico `due → emitted` en el backend (S8).
+ *
+ * Dependencias todas inyectables para STRICT TDD. El `facturar()` de bajo nivel
+ * NO se llama acá: vive solo en `emitirFactura.ts` (guard "un solo motor").
  */
-import type { RecurringStore } from "./recurringStore.js";
-import {
-  isDueForAutoEmit,
-  buildAutoEmitInput,
-  driftExceeds,
-  dueDateYmd,
-} from "./autoEmit.js";
-import type { FacturarInput, FacturarDeps, FacturarResult } from "../sat/emision/facturar.js";
-import type { IdempotencyStore } from "../sat/emision/idempotency.js";
 
-export interface AutoEmitDeps {
-  recurringStore: RecurringStore;
-  facturar: (input: FacturarInput, deps: FacturarDeps) => Promise<FacturarResult>;
-  facturarDeps: FacturarDeps;
-  /** Resuelve el régimen fiscal del emisor (del perfil), o null si no está. */
-  getRegimenFiscal: (emisorRfc: string) => Promise<string | null>;
-  /**
-   * Resuelve la razón social exacta del emisor (del perfil fiscal), o null si
-   * no está. Opcional: si no se inyecta, `facturar` cae al CN del CSD.
-   */
-  getEmisorNombre?: (emisorRfc: string) => Promise<string | null>;
-  idempotencyStore: IdempotencyStore;
-  /** Asigna Serie+Folio consecutivo (control interno). Default: serie/folio vacíos. */
-  nextFolio?: (emisorRfc: string) => Promise<{ serie: string; folio: string }>;
-  now?: () => Date;
-  notify?: (event: string, data?: Record<string, unknown>) => void;
+import type { FacturarInput } from "../sat/emision/facturar.js";
+import type {
+  EmitirFacturaDeps,
+  EmitirFacturaResult,
+} from "../sat/emision/emitirFactura.js";
+import { buildFacturarInputFromRecurring } from "./autoEmit.js";
+import { deriveUiState } from "./recurringUiState.js";
+import type { RecurringInvoiceWire } from "./recurringClient.js";
+
+/** Acceso al backend para el lote due + el claim atómico. */
+export interface RecurringEmissionBackend {
+  listDue(taxpayerRfc: string): Promise<RecurringInvoiceWire[]>;
+  claim(taxpayerRfc: string, id: string): Promise<unknown>;
 }
 
-export type AutoEmitStatus =
-  | "emitted"
-  | "skip_drift"
-  | "skip_no_prefill"
-  | "skip_no_emisor"
-  | "skip_no_regimen"
-  | "error";
+export interface AutoEmitDeps {
+  taxpayerRfc: string;
+  backend: RecurringEmissionBackend;
+  /** Orquestación post-timbrado compartida (folio → facturar → PDF → email → upload). */
+  emitirFactura: (
+    input: FacturarInput,
+    idempotencyKey: string | undefined,
+    deps: EmitirFacturaDeps,
+  ) => Promise<EmitirFacturaResult>;
+  /** Deps de emisión (loadFiel/stamp/emitidosStore) + `origin: "auto"`. */
+  emitirDeps: EmitirFacturaDeps;
+  /** Resuelve el régimen fiscal del emisor (del perfil), o null si no está. */
+  getRegimenFiscal: (emisorRfc: string) => Promise<string | null>;
+  getEmisorNombre?: (emisorRfc: string) => Promise<string | null>;
+  notify?: (event: string, data?: Record<string, unknown>) => void;
+  now?: () => Date;
+  /** Aprobación individual: emitir SOLO esta recurrente (una a una, S8). */
+  onlyId?: string;
+}
+
+export type AutoEmitStatus = "emitted" | "skip_no_prefill" | "skip_no_regimen" | "error";
 
 export interface AutoEmitItemResult {
+  id: string;
   receptorRfc: string;
   status: AutoEmitStatus;
   uuid?: string;
@@ -52,75 +62,63 @@ export interface AutoEmitResult {
   results: AutoEmitItemResult[];
 }
 
-function toYmd(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
-  const now = (deps.now ?? (() => new Date()))();
-  const today = toYmd(now);
-  const state = await deps.recurringStore.load();
+  const due = await deps.backend.listDue(deps.taxpayerRfc);
   const results: AutoEmitItemResult[] = [];
+  const now = deps.now?.() ?? new Date();
 
-  for (const rec of state.confirmed) {
-    if (!isDueForAutoEmit(rec, now)) continue;
+  for (const rec of due) {
+    // Aprobación individual (S8): emitir SOLO la recurrente pedida, una a una.
+    if (deps.onlyId && rec.id !== deps.onlyId) continue;
 
-    if (driftExceeds(rec)) {
-      deps.notify?.("auto_emit_skip", { receptorRfc: rec.receptorRfc, reason: "drift" });
-      results.push({ receptorRfc: rec.receptorRfc, status: "skip_drift" });
-      continue;
+    const vencida = deriveUiState(rec, now) === "vencida";
+    if (vencida) {
+      // Modo de fallo (S9): una due emitida TARDE (fuera del buffer del mes de
+      // vencimiento) es leading indicator de churn.
+      deps.notify?.("recurring_due_expired", {
+        id: rec.id,
+        nextDueDate: rec.nextDueDate,
+      });
+      // Batch (sin `onlyId`): la vencida NO se emite — se decide una a una
+      // (emitir tarde / cancelar, S8). Individual (`onlyId`): sí, es el
+      // "emitir tarde" explícito (CFDI con Fecha = expedición real, S13).
+      if (!deps.onlyId) continue;
     }
-    if (!rec.emisorRfc) {
-      deps.notify?.("auto_emit_skip", { receptorRfc: rec.receptorRfc, reason: "no_emisor" });
-      results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_emisor" });
-      continue;
-    }
+
     const regimen = await deps.getRegimenFiscal(rec.emisorRfc);
     if (!regimen) {
-      deps.notify?.("auto_emit_skip", { receptorRfc: rec.receptorRfc, reason: "no_regimen" });
-      results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_regimen" });
+      deps.notify?.("auto_emit_skip", { id: rec.id, reason: "no_regimen" });
+      results.push({ id: rec.id, receptorRfc: rec.receptorRfc, status: "skip_no_regimen" });
       continue;
     }
-    // Razón social exacta del emisor (perfil fiscal) — best-effort, no bloquea.
-    const emisorNombre = await (deps.getEmisorNombre?.(rec.emisorRfc) ?? Promise.resolve(null));
-    const base = buildAutoEmitInput(rec, rec.emisorRfc, regimen);
-    if (!base) {
-      deps.notify?.("auto_emit_skip", { receptorRfc: rec.receptorRfc, reason: "no_prefill" });
-      results.push({ receptorRfc: rec.receptorRfc, status: "skip_no_prefill" });
-      continue;
-    }
-    if (emisorNombre) {
-      base.emisorNombre = emisorNombre;
-    }
-    // Foliado consecutivo (control interno): auto-asignado.
-    const folio = await (deps.nextFolio ?? (async () => ({ serie: "", folio: "" })))(
-      rec.emisorRfc,
-    );
-    base.serie = folio.serie;
-    base.folio = folio.folio;
 
-    // Idempotencia per-ciclo: la clave cambia cada vencimiento, así que una
+    const base = buildFacturarInputFromRecurring(rec, rec.emisorRfc, regimen);
+    if (!base) {
+      deps.notify?.("auto_emit_skip", { id: rec.id, reason: "no_prefill" });
+      results.push({ id: rec.id, receptorRfc: rec.receptorRfc, status: "skip_no_prefill" });
+      continue;
+    }
+
+    const emisorNombre = await (deps.getEmisorNombre?.(rec.emisorRfc) ??
+      Promise.resolve(null));
+    if (emisorNombre) base.emisorNombre = emisorNombre;
+
+    // Idempotencia per-ciclo: la clave cambia con cada nextDueDate, así una
     // reemisión en un ciclo FUTURO no queda bloqueada por el replay.
-    const idempotencyKey = `auto-emit:${rec.emisorRfc}:${rec.receptorRfc}:${dueDateYmd(rec)}`;
-    const prior = await deps.idempotencyStore.get(idempotencyKey);
-    if (prior) continue; // ya emitida este ciclo (replay tras timeout)
+    const idempotencyKey = `auto-emit:${rec.emisorRfc}:${rec.id}:${rec.nextDueDate ?? ""}`;
 
     try {
-      const result = await deps.facturar(base, deps.facturarDeps);
-      await deps.recurringStore.markAutoEmitted(rec.receptorRfc, today);
-      await deps.idempotencyStore.set(idempotencyKey, {
-        uuid: result.uuid,
-        total: result.extracto.total,
-      });
-      deps.notify?.("invoice_issued", { origin: "auto", is_new_receptor: false, uuid: result.uuid });
-      results.push({ receptorRfc: rec.receptorRfc, status: "emitted", uuid: result.uuid });
+      const result = await deps.emitirFactura(base, idempotencyKey, deps.emitirDeps);
+      // Claim atómico due→emitted (S8): solo si seguía due. Un conflicto (otra
+      // sesión ya emitió) se reporta como error, no se re-timbra.
+      if (!result.idempotentReplay) {
+        await deps.backend.claim(deps.taxpayerRfc, rec.id);
+      }
+      results.push({ id: rec.id, receptorRfc: rec.receptorRfc, status: "emitted", uuid: result.uuid });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      deps.notify?.("auto_emit_error", { receptorRfc: rec.receptorRfc, error: msg });
-      results.push({ receptorRfc: rec.receptorRfc, status: "error", error: msg });
+      deps.notify?.("auto_emit_error", { id: rec.id, error: msg });
+      results.push({ id: rec.id, receptorRfc: rec.receptorRfc, status: "error", error: msg });
     }
   }
 

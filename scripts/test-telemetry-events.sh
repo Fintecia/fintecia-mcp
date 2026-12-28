@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Tests del guard check-telemetry-events.sh: evento noun_verb catalogado → 0;
+# evento mal formado o no catalogado → 1. Sobre un árbol temporal.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD="$ROOT/scripts/check-telemetry-events.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/src"
+export CHECK_TELEMETRY_EVENTS_ROOT="$TMP"
+
+pass=0
+fail=0
+
+assert_exit() {
+  local rc=$?
+  local expected="$1"; shift
+  if [ "$rc" -eq "$expected" ]; then
+    echo "  ✅ $*"; pass=$((pass+1))
+  else
+    echo "  ❌ $* (esperaba exit $expected, obtuve $rc)"; fail=$((fail+1))
+  fi
+}
+
+run_guard() {
+  (cd "$TMP" && "$GUARD" >/dev/null 2>&1)
+}
+
+echo "check-telemetry-events:"
+
+# Evento catalogado noun_verb → exit 0.
+printf 'deps.emit?.("recurring_invoice_created", { id });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 0 "evento catalogado → exit 0"
+
+# Evento no catalogado → exit 1.
+printf 'deps.emit?.("recurring_created", {});\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "evento no catalogado → exit 1"
+
+# Evento sin `_` (no noun_verb) → exit 1.
+printf 'deps.emit?.("created", {});\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "evento sin guion bajo → exit 1"
+
+# Prefijo first_ (prohibido #264) → exit 1.
+printf 'deps.emit?.("first_invoice", {});\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "evento first_* → exit 1"
+
+# notify? también se cataloga.
+printf 'deps.notify?.("recurring_due_expired", { id });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 0 "notify catalogado → exit 0"
+
+echo "Resultado: $pass pasaron, $fail fallaron"
+[ "$fail" -eq 0 ]
