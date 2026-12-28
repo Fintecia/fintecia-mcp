@@ -58,6 +58,9 @@ import { FIREBASE_WEB_CONFIG, isLocal, AUTH_EMULATOR_URL, API_BASE_URL } from ".
 import { SessionStore, type AuthSession } from "../auth/session.js";
 import { type Keychain, detectKeychain, fielKeychainKey } from "../keychain/keychain.js";
 import { saveFielPassword } from "../sat/keychainFielProvider.js";
+import { getInstallId } from "../telemetry/installId.js";
+import { getInstallRef } from "../telemetry/installRef.js";
+import { linkIdentityPayload } from "../telemetry/identity.js";
 
 /**
  * Resuelve la razón social EXACTA del emisor desde el perfil fiscal (backend
@@ -1210,7 +1213,12 @@ export async function startOnboardServer(
                   "content-type": "application/json",
                   authorization: `Bearer ${linkToken}`,
                 },
-                body: JSON.stringify({ rfc: info.rfc, razonSocial: info.razonSocial ?? undefined }),
+                // #197: adjunta la identidad del funnel (installId ↔ uid ↔ channel).
+                body: JSON.stringify({
+                  rfc: info.rfc,
+                  razonSocial: info.razonSocial ?? undefined,
+                  ...linkIdentityPayload(getInstallId(), getInstallRef()),
+                }),
               }).catch(() => {});
             }
             // The credencial is stored regardless; the keychain write is best-effort
@@ -1563,15 +1571,26 @@ export async function startOnboardServer(
           if (!idToken) return;
           try {
             const raw = await readBody(req);
+            // #197: adjunta la identidad del funnel (installId ↔ uid ↔ channel)
+            // al body del onboarding antes de reenviarlo al backend.
+            const merged = {
+              ...(JSON.parse(raw) as Record<string, unknown>),
+              ...linkIdentityPayload(getInstallId(), getInstallRef()),
+            };
             const upstream = await fetch(`${API_BASE_URL}/api/v1/mcp/taxpayer/link`, {
               method: "POST",
               headers: {
                 "content-type": "application/json",
                 authorization: `Bearer ${idToken}`,
               },
-              body: raw,
+              body: JSON.stringify(merged),
             });
             const data = await upstream.json();
+            // Etapa 4 del funnel: login + binding completados (el link es el
+            // binding installId ↔ uid ↔ channel). Solo tras un link exitoso.
+            if (upstream.ok) {
+              emit?.("login_completed");
+            }
             send(upstream.status, data);
           } catch (err) {
             send(500, { ok: false, error: (err as Error).message });
