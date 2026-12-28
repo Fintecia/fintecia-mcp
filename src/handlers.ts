@@ -68,6 +68,7 @@ import {
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
 import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "./fin/ignoredCandidates.js";
 import { RecurringClient, type RecurringInvoiceWire } from "./fin/recurringClient.js";
+import { migrateRecurring, fileIsMigrated, fileMarkMigrated } from "./fin/recurringMigration.js";
 import { frequencyFromIntervalDays } from "./fin/recurringCreate.js";
 import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
 import { runAutoEmit, type RecurringEmissionBackend } from "./fin/autoEmitRun.js";
@@ -546,7 +547,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     // Acciones CRUD id-based sobre el backend (config sincronizada, S4). El
     // store local queda solo para el tracking de `emitted` (emitirFactura) y
     // la migración one-shot (T5).
-    const known = ["list", "suggest", "create", "update", "pause", "resume", "delete", "claim", "emit-due"];
+    const known = ["list", "suggest", "create", "update", "pause", "resume", "delete", "claim", "emit-due", "migrate"];
     if (!known.includes(action)) {
       return json(await recurringClient.list(taxpayerRfc));
     }
@@ -561,6 +562,19 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       // Motor único de auto-emisión (S11): emite el lote due con emitirFactura
       // (post-timbrado completo) y claim atómico due→emitted.
       return json(await emitDueInvoices(deps, taxpayerRfc));
+    }
+
+    if (action === "migrate") {
+      // Migración one-shot del store local → backend (S6), idempotente.
+      const store = deps.recurringStore ?? new FileRecurringStore();
+      const migrated = await migrateRecurring({
+        loadState: () => store.load(),
+        create: (payload) =>
+          recurringClient.create(taxpayerRfc, payload as unknown as Record<string, unknown>),
+        isMigrated: fileIsMigrated,
+        markMigrated: fileMarkMigrated,
+      });
+      return json({ ok: true, migrated });
     }
 
     if (action === "create") {
