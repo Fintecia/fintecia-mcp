@@ -37,7 +37,7 @@ describe("tool registry", () => {
     expect(missingReadOnly).toEqual([]);
   });
 
-  test("registry exposes the 27 expected tools", () => {
-    expect(TOOLS.length).toBe(27);
+  test("registry exposes the 28 expected tools", () => {
+    expect(TOOLS.length).toBe(28);
   });
 });
