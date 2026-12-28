@@ -686,6 +686,19 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     return json(await readClient.read("/api/v1/mcp/deductibility", taxpayerRfc));
   });
 
+  handlers.set("fintecia_pedir_factura", async (input) => {
+    const taxpayerRfc = String(input.taxpayerRfc ?? "");
+    // El mensaje pre-escrito lo genera el backend reusando el motor de
+    // `mensaje-pedir-factura` (FEP #204 S2); acá solo se reenvía el caso.
+    const extra: Record<string, unknown> = { escenario: String(input.escenario ?? "") };
+    if (typeof input.usoCfdi === "string") extra.usoCfdi = input.usoCfdi;
+    if (typeof input.proveedorRfc === "string") extra.proveedorRfc = input.proveedorRfc;
+    if (typeof input.proveedorNombre === "string") extra.proveedorNombre = input.proveedorNombre;
+    if (typeof input.monto === "number") extra.monto = input.monto;
+    if (typeof input.fecha === "string") extra.fecha = input.fecha;
+    return json(await readClient.read("/api/v1/mcp/pedir-factura", taxpayerRfc, extra));
+  });
+
   handlers.set("cfdi_emitir", async (input) => {
     const factura = toFacturarInput(input);
     // Razón social EXACTA del emisor desde el perfil fiscal (best-effort): si

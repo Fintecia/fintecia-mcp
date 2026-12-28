@@ -278,6 +278,34 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { readOnlyHint: true },
   },
+  {
+    name: "fintecia_pedir_factura",
+    description:
+      "Pre-written message to ask a supplier for your invoice (CFDI), so the " +
+      "receptor only shares the minimum the SAT requires (RFC + razón social + " +
+      "C.P. + uso CFDI). Escenarios: 'solicitud' (normal request), " +
+      "'correccion_global' (the seller already invoiced the sale to público en " +
+      "general — includes the SAT correction procedure with legal basis), and " +
+      "'recurso_negativa' (the seller refuses — conciliación / denuncia / Profeco). " +
+      "Fintecia suggests, never affirms. Requires taxpayerRfc (from " +
+      "fintecia_profile / fintecia_efirmas); usoCfdi is required for solicitud and " +
+      "correccion_global.",
+    inputSchema: z.object({
+      taxpayerRfc: z.string().describe("RFC del contribuyente (receptor que pide la factura)."),
+      escenario: z
+        .enum(["solicitud", "correccion_global", "recurso_negativa"])
+        .describe("solicitud | correccion_global | recurso_negativa."),
+      usoCfdi: z
+        .string()
+        .optional()
+        .describe("Uso de CFDI del gasto (catálogo c_UsoCFDI, ej. G03/D01). Requerido en solicitud y correccion_global."),
+      proveedorRfc: z.string().optional().describe("RFC del proveedor (opcional, contexto del gasto)."),
+      proveedorNombre: z.string().optional().describe("Nombre / razón social del proveedor (opcional)."),
+      monto: z.number().positive().optional().describe("Monto del gasto (opcional, contexto)."),
+      fecha: z.string().optional().describe("Fecha del gasto YYYY-MM-DD (opcional, contexto)."),
+    }),
+    annotations: { readOnlyHint: true },
+  },
 
   // ── Emisión (BYO-CSD, local) ────────────────────────────────────────────
   {
