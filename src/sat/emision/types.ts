@@ -21,6 +21,24 @@ export interface ReceptorInput {
 }
 
 /**
+ * Nodo `InformacionGlobal` del CFDI 4.0 (FEP #267) — factura global a Público
+ * en General (Receptor `XAXX010101000`).
+ *
+ * `meses` es un ÚNICO código de 2 dígitos (`01`–`18`): el XSD `c_Meses` es una
+ * enumeración de valor único, NO una lista separada por espacios. `01`–`12`
+ * para periodicidad ≠ Bimestre; `13`–`18` solo para Bimestre (05) y exige
+ * régimen 621 (Incorporación Fiscal) del EMISOR.
+ */
+export interface InformacionGlobalInput {
+  /** `c_Periodicidad`: 01 Día · 02 Semana · 03 Quincena · 04 Mes · 05 Bimestre. */
+  periodicidad: string;
+  /** Un único código `c_Meses` (`01`–`18`), no una lista. */
+  meses: string;
+  /** Año de 4 dígitos, evaluado contra la `Fecha` del comprobante. */
+  año: string;
+}
+
+/**
  * Traslado de impuesto (IVA/ISR) sobre un concepto.
  *
  * `base` es la base gravable del traslado (NO se deriva: el caller —T5, que
@@ -78,6 +96,11 @@ export interface FacturaInput {
    * PEM vía `certificadoToBase64`, así que acepta ambas formas.
    */
   certificado: string;
+  /**
+   * Nodo `InformacionGlobal` (factura global a Público en General, FEP #267).
+   * Opcional: presente solo cuando el Receptor es `XAXX010101000`.
+   */
+  informacionGlobal?: InformacionGlobalInput;
 }
 
 /**
