@@ -1,9 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { describe, expect, it, jest } from "bun:test";
 import { createHandlers } from "../../src/handlers.js";
-import { FileRecurringStore } from "../../src/fin/recurringStore.js";
 
 // handlers.ts importa `./fiel/fiel.js` (nodecfdi ESM-only). Lo stubeamos igual
 // que cfdi-emitir-handler.test.ts.
@@ -15,96 +11,129 @@ function text(result: { content: Array<{ type: string; text: string }> }): strin
   return result.content[0].text;
 }
 
-describe("fintecia_facturas_recurrentes handler (dispatch tool)", () => {
-  let dir: string;
-  let store: FileRecurringStore;
+describe("fintecia_facturas_recurrentes handler (backend-backed)", () => {
+  const calls: Array<{ url: string; body: unknown }> = [];
 
-  beforeEach(() => {
-    dir = mkdtempSync(path.join(tmpdir(), "recurring-handler-"));
-    store = new FileRecurringStore(path.join(dir, "recurring.json"));
-  });
-
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  function makeHandlers(fetchFn?: (url: unknown) => Promise<unknown>) {
+  function makeHandlers(body: unknown = { recurring: [] }) {
+    calls.length = 0;
     return createHandlers({
-      recurringStore: store,
       uploadBaseUrl: "https://api.example",
       getAuthToken: async () => "token",
-      fetchFn: (fetchFn ?? (async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ invoices: [] }),
-      }))) as unknown as typeof fetch,
+      fetchFn: (async (url: unknown, init?: RequestInit) => {
+        calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => body,
+        } as Response;
+      }) as unknown as typeof fetch,
     });
   }
 
-  it("confirm persiste el receptor vía recurringAction", async () => {
-    const handlers = makeHandlers();
+  it("list devuelve el body del backend (config sincronizada)", async () => {
+    const handlers = makeHandlers({ recurring: [{ id: "r1" }] });
     const res = JSON.parse(
       text(await handlers.get("fintecia_facturas_recurrentes")!({
-        action: "confirm",
-        receptorRfc: "AAA010101AAA",
+        action: "list",
         taxpayerRfc: "EKU9003173C9",
-        averageAmount: 1000,
       })),
     );
-    expect(res.ok).toBe(true);
-    expect(res.confirmed.map((c: { receptorRfc: string }) => c.receptorRfc)).toContain(
-      "AAA010101AAA",
-    );
+    expect(res).toEqual({ recurring: [{ id: "r1" }] });
+    expect(calls[0].body).toEqual({ taxpayerRfc: "EKU9003173C9", action: "list" });
   });
 
-  it("toggle-autoEmit prende el flag de una confirmada", async () => {
-    const handlers = makeHandlers();
+  it("suggest devuelve los borradores detectados", async () => {
+    const handlers = makeHandlers({ invoices: [{ counterpartyRfc: "AAA010101AAA" }] });
+    const res = JSON.parse(
+      text(await handlers.get("fintecia_facturas_recurrentes")!({
+        action: "suggest",
+        taxpayerRfc: "EKU9003173C9",
+      })),
+    );
+    expect(res.invoices).toEqual([{ counterpartyRfc: "AAA010101AAA" }]);
+    expect(calls[0].body).toEqual({ taxpayerRfc: "EKU9003173C9", action: "suggest" });
+  });
+
+  it("create arma el payload (frequency desde intervalDays + defaults)", async () => {
+    const handlers = makeHandlers({ recurring: { id: "r1" } });
     await handlers.get("fintecia_facturas_recurrentes")!({
-      action: "confirm",
+      action: "create",
+      taxpayerRfc: "EKU9003173C9",
       receptorRfc: "AAA010101AAA",
+      concepto: "Retainer",
+      monto: 1160,
+      intervalDays: 30,
+      dayOfMonth: 15,
+      autoEmit: true,
+    });
+    expect(calls[0].body).toEqual({
+      taxpayerRfc: "EKU9003173C9",
+      action: "create",
+      receptorRfc: "AAA010101AAA",
+      receptorNombre: undefined,
+      codigoPostal: undefined,
+      regimenFiscalReceptor: undefined,
+      usoCfdi: undefined,
+      concepto: "Retainer",
+      monto: 1160,
+      frequency: "mensual",
+      dayOfMonth: 15,
+      autoEmit: true,
+      end: undefined,
+      prefill: undefined,
+    });
+  });
+
+  it("create deriva concepto del prefill cuando no viene explícito", async () => {
+    const handlers = makeHandlers({ recurring: { id: "r1" } });
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "create",
+      taxpayerRfc: "EKU9003173C9",
+      receptorRfc: "AAA010101AAA",
+      averageAmount: 500,
+      prefill: { conceptos: [{ descripcion: "Del prefill" }] },
+    });
+    const body = calls[0].body as Record<string, unknown>;
+    expect(body.concepto).toBe("Del prefill");
+    expect(body.monto).toBe(500);
+  });
+
+  it("update manda id + campos editables", async () => {
+    const handlers = makeHandlers({ recurring: { id: "r1" } });
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "update",
+      taxpayerRfc: "EKU9003173C9",
+      id: "r1",
+      monto: 2000,
+      autoEmit: false,
+    });
+    expect(calls[0].body).toEqual({
+      taxpayerRfc: "EKU9003173C9",
+      action: "update",
+      id: "r1",
+      monto: 2000,
+      autoEmit: false,
+    });
+  });
+
+  it("pause/resume/delete/claim mandan id", async () => {
+    for (const action of ["pause", "resume", "delete", "claim"]) {
+      const handlers = makeHandlers({ ok: true });
+      await handlers.get("fintecia_facturas_recurrentes")!({
+        action,
+        taxpayerRfc: "EKU9003173C9",
+        id: "r1",
+      });
+      expect(calls[0].body).toEqual({ taxpayerRfc: "EKU9003173C9", action, id: "r1" });
+    }
+  });
+
+  it("acción desconocida cae al listado", async () => {
+    const handlers = makeHandlers({ recurring: [] });
+    await handlers.get("fintecia_facturas_recurrentes")!({
+      action: "LIST",
       taxpayerRfc: "EKU9003173C9",
     });
-    const res = JSON.parse(
-      text(await handlers.get("fintecia_facturas_recurrentes")!({
-        action: "toggle-autoEmit",
-        receptorRfc: "AAA010101AAA",
-        taxpayerRfc: "EKU9003173C9",
-        autoEmit: true,
-      })),
-    );
-    expect(res.confirmed[0].autoEmit).toBe(true);
-  });
-
-  it("edit sin averageAmount conserva el promedio existente", async () => {
-    const handlers = makeHandlers();
-    await handlers.get("fintecia_facturas_recurrentes")!({
-      action: "confirm",
-      receptorRfc: "AAA010101AAA",
-      taxpayerRfc: "EKU9003173C9",
-      averageAmount: 1000,
-    });
-    const res = JSON.parse(
-      text(await handlers.get("fintecia_facturas_recurrentes")!({
-        action: "edit",
-        receptorRfc: "AAA010101AAA",
-        taxpayerRfc: "EKU9003173C9",
-      })),
-    );
-    expect(res.confirmed[0].averageAmount).toBe(1000);
-  });
-
-  it("acción desconocida cae al listado (fall through, no TypeError)", async () => {
-    const listCalls: string[] = [];
-    const handlers = makeHandlers(async (url) => {
-      listCalls.push(String(url));
-      return { ok: true, status: 200, json: async () => ({ invoices: [] }) };
-    });
-    const res = JSON.parse(
-      text(await handlers.get("fintecia_facturas_recurrentes")!({
-        action: "LIST", // mayúscula / typo
-        taxpayerRfc: "EKU9003173C9",
-      })),
-    );
-    expect(res.invoices).toEqual([]);
-    expect(listCalls).toHaveLength(1);
-    expect(listCalls[0]).toContain("/api/v1/mcp/recurring-invoices");
+    expect(calls[0].body).toEqual({ taxpayerRfc: "EKU9003173C9", action: "list" });
   });
 });

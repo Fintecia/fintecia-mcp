@@ -68,7 +68,8 @@ import {
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
 import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "./fin/ignoredCandidates.js";
-import { recurringAction, type RecurringAction } from "./fin/recurringAction.js";
+import { RecurringClient } from "./fin/recurringClient.js";
+import { frequencyFromIntervalDays } from "./fin/recurringCreate.js";
 import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
 import { runAutoEmit } from "./fin/autoEmitRun.js";
 
@@ -233,6 +234,11 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   });
 
   const recurringStore = deps.recurringStore ?? new FileRecurringStore();
+  const recurringClient = new RecurringClient({
+    baseUrl: deps.uploadBaseUrl ?? "",
+    getAuthToken: deps.getAuthToken ?? (async () => null),
+    fetchFn: deps.fetchFn,
+  });
   const folioStore = deps.folioStore ?? new FileFolioStore();
   const ignoredCandidates = deps.ignoredCandidates ?? new FileIgnoredCandidatesStore();
 
@@ -428,31 +434,60 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
   handlers.set("fintecia_facturas_recurrentes", async (input) => {
     const taxpayerRfc = String(input.taxpayerRfc ?? "");
     const action = String(input.action ?? "list");
-    // Acción desconocida (typo, mayúsculas, "list ") → fall through al listado,
-    // como en el baseline (antes de extraer recurringAction). Solo las acciones
-    // conocidas despachan a la orquestación compartida.
-    const known: RecurringAction[] = ["confirm", "ignore", "toggle-autoEmit", "edit"];
-    if (action === "list" || !known.includes(action as RecurringAction)) {
-      return json(await readClient.read("/api/v1/mcp/recurring-invoices", taxpayerRfc));
+    // Acciones CRUD id-based sobre el backend (config sincronizada, S4). El
+    // store local queda solo para el tracking de `emitted` (emitirFactura) y
+    // la migración one-shot (T5).
+    const known = ["list", "suggest", "create", "update", "pause", "resume", "delete", "claim"];
+    if (!known.includes(action)) {
+      return json(await recurringClient.list(taxpayerRfc));
     }
-    // confirm | ignore | toggle-autoEmit | edit → orquestación compartida.
-    const state = await recurringAction(recurringStore, {
-      action: action as RecurringAction,
-      receptorRfc: String(input.receptorRfc ?? ""),
-      emisorRfc: String(input.taxpayerRfc ?? ""),
-      intervalDays: Number(input.intervalDays ?? 0),
-      // OJO: para "edit" el monto omitido debe quedar `undefined` (no 0), así el
-      // guard de `recurringAction` conserva el existente. `?? 0` lo pisaría a 0.
-      averageAmount:
-        input.averageAmount === undefined ? undefined : Number(input.averageAmount),
-      lastDate: String(input.lastDate ?? ""),
-      prefill: input.prefill as RecurringInvoicePrefill | undefined,
-      autoEmit: input.autoEmit === true,
-    });
-    if (action === "ignore") {
-      return json({ ok: true, ignored: state.ignored });
+
+    if (action === "list" || action === "suggest") {
+      return json(
+        await recurringClient.request(action, taxpayerRfc),
+      );
     }
-    return json({ ok: true, confirmed: state.confirmed });
+
+    if (action === "create") {
+      const prefill = input.prefill as RecurringInvoicePrefill | undefined;
+      const extra: Record<string, unknown> = {
+        receptorRfc: String(input.receptorRfc ?? "").toUpperCase(),
+        receptorNombre: typeof input.receptorNombre === "string" ? input.receptorNombre : undefined,
+        codigoPostal: typeof input.codigoPostal === "string" ? input.codigoPostal : undefined,
+        regimenFiscalReceptor:
+          typeof input.regimenFiscalReceptor === "string" ? input.regimenFiscalReceptor : undefined,
+        usoCfdi: typeof input.usoCfdi === "string" ? input.usoCfdi : undefined,
+        concepto: input.concepto ?? prefill?.conceptos[0]?.descripcion ?? "",
+        // `averageAmount` es el alias del flujo de detección (confirm).
+        monto: input.monto ?? input.averageAmount,
+        frequency:
+          input.frequency ??
+          frequencyFromIntervalDays(Number(input.intervalDays ?? 30)),
+        dayOfMonth: input.dayOfMonth ?? 15,
+        autoEmit: input.autoEmit === true,
+        end: input.end,
+        prefill,
+      };
+      return json(await recurringClient.request("create", taxpayerRfc, extra));
+    }
+
+    if (action === "update") {
+      const extra: Record<string, unknown> = { id: String(input.id ?? "") };
+      if (input.monto !== undefined) extra.monto = input.monto;
+      if (input.concepto !== undefined) extra.concepto = input.concepto;
+      if (input.frequency !== undefined) extra.frequency = input.frequency;
+      if (input.dayOfMonth !== undefined) extra.dayOfMonth = input.dayOfMonth;
+      if (input.autoEmit !== undefined) extra.autoEmit = input.autoEmit === true;
+      if (input.end !== undefined) extra.end = input.end;
+      if (input.receptorNombre !== undefined) extra.receptorNombre = input.receptorNombre;
+      if (input.prefill !== undefined) extra.prefill = input.prefill;
+      return json(await recurringClient.request("update", taxpayerRfc, extra));
+    }
+
+    // pause | resume | delete | claim → solo `id`.
+    return json(
+      await recurringClient.request(action, taxpayerRfc, { id: String(input.id ?? "") }),
+    );
   });
 
   handlers.set("fintecia_auto_download", async (input) => {
