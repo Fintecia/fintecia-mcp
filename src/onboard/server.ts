@@ -277,11 +277,43 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
 
   <div id="screenRecurring" style="display:none">
   <div class="logo">F</div>
-  <h1>Facturas recurrentes</h1>
-  <p class="subtitle">Detectamos estas facturas recurrentes de tu historial (mismo cliente, cada período). Confírmalas o descártalas.</p>
+  <h1>Mis recurrentes</h1>
+  <p class="subtitle">Facturas que se repiten cada período. La configuración se sincroniza con tu cuenta (multi-máquina); la firma queda en tu máquina.</p>
+  <button id="newRecurring" class="btn btn-primary" style="margin-top:12px">+ Nueva recurrente</button>
   <div id="recurringList"></div>
   <button id="backToEfirmas" class="btn" style="margin-top:12px">← Volver</button>
   <div id="recurringOut" class="status"></div>
+  </div>
+
+  <div id="recurringModal" class="modal-overlay" style="display:none">
+  <div class="modal-card">
+    <h1>Nueva recurrente</h1>
+    <p class="subtitle">Programá una factura que se repite cada período.</p>
+    <label for="recReceptor">RFC del cliente (receptor)</label>
+    <input id="recReceptor" type="text" autocomplete="off" maxlength="13">
+    <label for="recNombre">Razón social</label>
+    <input id="recNombre" type="text" autocomplete="off">
+    <label for="recMonto">Monto</label>
+    <input id="recMonto" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+    <label for="recConcepto">Concepto</label>
+    <input id="recConcepto" type="text" autocomplete="off" placeholder="Servicio recurrente">
+    <label for="recFrequency" style="margin-top:16px">Frecuencia</label>
+    <select id="recFrequency">
+      <option value="mensual">Mensual</option>
+      <option value="quincenal">Quincenal</option>
+      <option value="trimestral">Trimestral</option>
+      <option value="anual">Anual</option>
+    </select>
+    <label for="recDay">Día del mes</label>
+    <input id="recDay" type="number" min="1" max="31" inputmode="numeric" value="15">
+    <label class="autoemit-toggle" style="margin-top:16px">
+      <input id="recAutoEmit" type="checkbox">
+      <span>Auto-emitir al vencer</span>
+    </label>
+    <button id="recSubmit" class="btn btn-primary" style="margin-top:16px">Crear recurrente</button>
+    <button id="recCancel" class="btn">Cancelar</button>
+    <div id="recOut" class="status"></div>
+  </div>
   </div>
 
   <div id="screenEmitidas" style="display:none">
@@ -556,102 +588,118 @@ async function relink(rfc) {
 }
 $("openRecurring").addEventListener("click", () => refreshRecurring());
 $("backToEfirmas").addEventListener("click", () => refreshList());
+$("newRecurring").addEventListener("click", openRecurringModal);
+$("recCancel").addEventListener("click", closeRecurringModal);
+$("recSubmit").addEventListener("click", submitRecurring);
 
-async function refreshRecurring() {
+const RECURRING_STATE_LABEL = {
+  activa: "Activa",
+  pendiente: "Pendiente de aprobación",
+  vencida: "Vencida",
+  pausada: "Pausada",
+};
+
+// Mirror del helper puro recurringUiState.ts (vocabulario S3).
+function deriveUiState(rec) {
+  if (rec.paused) return "pausada";
+  if (rec.estado === "due") {
+    if (!rec.nextDueDate) return "pendiente";
+    const [y, m] = rec.nextDueDate.split("-").map(Number);
+    const end = new Date(Date.UTC(y, m, 0));
+    const now = new Date();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const endNum = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+    return today > endNum ? "vencida" : "pendiente";
+  }
+  return "activa";
+}
+
+async function recurringFetch(action, extra) {
   const efirmas = (await (await fetch("/efirmas")).json()).efirmas || [];
   const rfc = efirmas[0]?.rfc;
-  if (!rfc) { status($("recurringOut"), "Carga una e-firma primero.", "err"); showScreen("screenRecurring"); return; }
-  status($("recurringOut"), "Buscando facturas recurrentes…", "info");
+  if (!rfc) throw new Error("Carga una e-firma primero.");
   const res = await fetch("/api/recurring-invoices", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ taxpayerRfc: rfc }),
+    body: JSON.stringify({ taxpayerRfc: rfc, action, ...extra }),
   });
   const body = await res.json();
-  const local = await (await fetch("/api/recurring-local")).json();
-  renderRecurring(body.invoices || [], rfc, local.confirmed || []);
+  if (!res.ok) throw new Error(body.error || ("status " + res.status));
+  return body;
+}
+
+async function refreshRecurring() {
+  const efirmas = (await (await fetch("/efirmas")).json()).efirmas || [];
+  if (!efirmas[0]?.rfc) { status($("recurringOut"), "Carga una e-firma primero.", "err"); showScreen("screenRecurring"); return; }
+  status($("recurringOut"), "Cargando recurrentes…", "info");
+  try {
+    const body = await recurringFetch("list", {});
+    renderRecurring(body.recurring || []);
+  } catch (err) {
+    renderRecurringError(err);
+  }
   showScreen("screenRecurring");
 }
 
-function renderRecurring(invoices, rfc, confirmed) {
+function renderRecurring(list) {
   const el = $("recurringList");
-  const byRfc = new Map((confirmed || []).map((c) => [c.receptorRfc, c]));
-  const items = [...invoices];
-  for (const c of (confirmed || [])) {
-    if (!items.some((i) => i.counterpartyRfc === c.receptorRfc)) items.push(c);
-  }
-  if (items.length === 0) {
+  if (!list || list.length === 0) {
     el.innerHTML = "";
-    status($("recurringOut"), "No se detectaron facturas recurrentes todavía.", "info");
+    status($("recurringOut"), "No tenés recurrentes todavía.", "info");
+    const cta = document.createElement("button");
+    cta.className = "btn btn-primary";
+    cta.textContent = "Creá tu primera recurrente";
+    cta.addEventListener("click", openRecurringModal);
+    el.appendChild(cta);
     return;
   }
   let visible = LIST_PAGE_SIZE;
   const draw = () => {
     el.innerHTML = "";
-    for (const inv of items.slice(0, visible)) {
-      const rec = byRfc.get(inv.counterpartyRfc) || byRfc.get(inv.receptorRfc);
+    for (const rec of list.slice(0, visible)) {
       const item = document.createElement("div");
       item.className = "efirma-item";
       const name = document.createElement("div");
       name.className = "efirma-rfc";
-      const receptor = (inv.prefill && inv.prefill.receptorNombre) || inv.counterpartyRfc || inv.receptorRfc;
-      const amount = rec ? rec.averageAmount : inv.averageAmount;
-      const interval = rec ? rec.intervalDays : inv.intervalDays;
-      name.textContent = receptor + " · $" + amount + " · cada ~" + interval + " días";
+      name.textContent = rec.receptorNombre || rec.receptorRfc;
       item.appendChild(name);
 
-      if (rec) {
-        // Confirmada: historial + toggle autoEmit + resolución de drift.
-        if (rec.lastEmittedDate) {
-          const last = document.createElement("div");
-          last.className = "efirma-status ok";
-          last.textContent = "última emisión: " + rec.lastEmittedDate;
-          item.appendChild(last);
-        }
-        const label = document.createElement("label");
-        label.className = "autoemit-toggle";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = rec.autoEmit === true;
-        cb.addEventListener("change", () => toggleAutoEmit(rec.receptorRfc, cb.checked));
-        const span = document.createElement("span");
-        span.textContent = "Auto-emitir al vencer";
-        label.appendChild(cb);
-        label.appendChild(span);
-        item.appendChild(label);
+      const st = deriveUiState(rec);
+      const badge = document.createElement("div");
+      badge.className = "efirma-status " + (st === "vencida" ? "warn" : st === "pausada" ? "" : "ok");
+      badge.textContent = RECURRING_STATE_LABEL[st] || st;
+      item.appendChild(badge);
 
-        if (rec.drift && !rec.lastEmittedDate) {
-          const warn = document.createElement("div");
-          warn.className = "efirma-status warn";
-          warn.textContent = "⚠ Monto fuera de rango — revisá o descartá.";
-          item.appendChild(warn);
-          const edit = document.createElement("button");
-          edit.className = "btn";
-          edit.textContent = "Editar monto";
-          edit.addEventListener("click", () => editAmount(rec));
-          item.appendChild(edit);
-          const discard = document.createElement("button");
-          discard.className = "btn";
-          discard.textContent = "Descartar";
-          discard.addEventListener("click", () => recurringAction("ignore", rec, rfc));
-          item.appendChild(discard);
-        }
-      } else {
-        const confirm = document.createElement("button");
-        confirm.className = "btn btn-primary";
-        confirm.textContent = "Confirmar";
-        confirm.addEventListener("click", () => recurringAction("confirm", inv, rfc));
-        item.appendChild(confirm);
-        const ignore = document.createElement("button");
-        ignore.className = "btn";
-        ignore.textContent = "Ignorar";
-        ignore.addEventListener("click", () => recurringAction("ignore", inv, rfc));
-        item.appendChild(ignore);
-      }
+      const detail = document.createElement("div");
+      detail.className = "hint";
+      detail.textContent =
+        "$" + rec.monto + " · " + (rec.concepto || "—") +
+        (rec.nextDueDate ? " · próxima: " + rec.nextDueDate : "");
+      item.appendChild(detail);
+
+      const actions = document.createElement("div");
+      actions.style.marginTop = "8px";
+      const pauseBtn = document.createElement("button");
+      pauseBtn.className = "btn";
+      pauseBtn.textContent = rec.paused ? "Reanudar" : "Pausar";
+      pauseBtn.addEventListener("click", () => togglePause(rec));
+      actions.appendChild(pauseBtn);
+      const editBtn = document.createElement("button");
+      editBtn.className = "btn";
+      editBtn.textContent = "Editar monto";
+      editBtn.addEventListener("click", () => editAmount(rec));
+      actions.appendChild(editBtn);
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn";
+      delBtn.textContent = "Eliminar";
+      delBtn.addEventListener("click", () => deleteRecurring(rec));
+      actions.appendChild(delBtn);
+      item.appendChild(actions);
+
       el.appendChild(item);
     }
-    appendShowMore(el, visible, items.length, () => {
-      visible = Math.min(visible + LIST_PAGE_SIZE, items.length);
+    appendShowMore(el, visible, list.length, () => {
+      visible = Math.min(visible + LIST_PAGE_SIZE, list.length);
       draw();
     });
   };
@@ -659,66 +707,125 @@ function renderRecurring(invoices, rfc, confirmed) {
   status($("recurringOut"), "", "info");
 }
 
-function toggleAutoEmit(receptorRfc, autoEmit) {
-  fetch("/api/recurring-action", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "toggle-autoEmit", receptorRfc, autoEmit }),
-  }).then((r) => r.json()).then((b) => {
-    status($("recurringOut"), b.ok ? "Auto-emisión actualizada." : "No se pudo actualizar: " + (b.error || "error"), b.ok ? "ok" : "err");
-  });
+function renderRecurringError(err) {
+  $("recurringList").innerHTML = "";
+  status($("recurringOut"), "No se pudo cargar: " + (err.message || err), "err");
+  const retry = document.createElement("button");
+  retry.className = "btn";
+  retry.textContent = "Reintentar";
+  retry.addEventListener("click", refreshRecurring);
+  $("recurringList").appendChild(retry);
+}
+
+async function togglePause(rec) {
+  const action = rec.paused ? "resume" : "pause";
+  try {
+    await recurringFetch(action, { id: rec.id });
+    status($("recurringOut"), rec.paused ? "Reanudada." : "Pausada (advisory: pausar no exime de expedir).", "ok");
+    refreshRecurring();
+  } catch (err) {
+    status($("recurringOut"), "No se pudo: " + (err.message || err), "err");
+  }
 }
 
 function editAmount(rec) {
-  const receptor = (rec.prefill && rec.prefill.receptorNombre) || rec.receptorRfc;
+  const receptor = rec.receptorNombre || rec.receptorRfc;
   openInputModal({
     title: "Editar monto",
-    subtitle: "Nuevo monto promedio para " + receptor,
-    label: "Monto promedio",
+    subtitle: "Nuevo monto para " + receptor,
+    label: "Monto",
     type: "number",
     inputMode: "decimal",
     step: "0.01",
-    value: String(rec.averageAmount ?? ""),
-    onSubmit: (value) => {
+    value: String(rec.monto ?? ""),
+    onSubmit: async (value) => {
       const amount = Number(value);
       if (!Number.isFinite(amount) || amount <= 0) {
         status($("inputModalOut"), "Monto inválido.", "err");
         return;
       }
-      fetch("/api/recurring-action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "edit", receptorRfc: rec.receptorRfc, averageAmount: amount }),
-      }).then((r) => r.json()).then((b) => {
-        if (b.ok) {
-          closeInputModal();
-          status($("recurringOut"), "Monto actualizado.", "ok");
-          refreshRecurring();
-        } else {
-          status($("inputModalOut"), "No se pudo actualizar: " + (b.error || "error"), "err");
-        }
-      });
+      try {
+        await recurringFetch("update", { id: rec.id, monto: amount });
+        closeInputModal();
+        status($("recurringOut"), "Monto actualizado.", "ok");
+        refreshRecurring();
+      } catch (err) {
+        status($("inputModalOut"), "No se pudo: " + (err.message || err), "err");
+      }
     },
   });
 }
 
-async function recurringAction(action, inv, rfc) {
-  const res = await fetch("/api/recurring-action", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action,
-      receptorRfc: inv.counterpartyRfc || inv.receptorRfc,
-      emisorRfc: rfc,
-      intervalDays: inv.intervalDays,
-      averageAmount: inv.averageAmount,
-      lastDate: inv.lastDate,
-      prefill: inv.prefill,
-    }),
+function deleteRecurring(rec) {
+  const receptor = rec.receptorNombre || rec.receptorRfc;
+  openInputModal({
+    title: "Eliminar recurrente",
+    subtitle:
+      "Eliminar " + receptor + " solo detiene los ciclos futuros; las facturas ya emitidas NO se borran. " +
+      "CFF art. 30: los XML timbrados viven solo en tu máquina — la retención de 5 años es tu responsabilidad.",
+    label: "Escribí ELIMINAR para confirmar",
+    type: "text",
+    value: "",
+    onSubmit: async (value) => {
+      if (value.trim().toUpperCase() !== "ELIMINAR") {
+        status($("inputModalOut"), "Escribí ELIMINAR para confirmar.", "err");
+        return;
+      }
+      try {
+        await recurringFetch("delete", { id: rec.id });
+        closeInputModal();
+        status($("recurringOut"), "Recurrente eliminada (historial intacto).", "ok");
+        refreshRecurring();
+      } catch (err) {
+        status($("inputModalOut"), "No se pudo: " + (err.message || err), "err");
+      }
+    },
   });
-  const body = await res.json();
-  status($("recurringOut"), action === "confirm" ? "Factura recurrente confirmada." : "Factura recurrente ignorada.", body.ok ? "ok" : "err");
-  if (body.ok) refreshRecurring();
+}
+
+function openRecurringModal() {
+  $("recReceptor").value = "";
+  $("recNombre").value = "";
+  $("recMonto").value = "";
+  $("recConcepto").value = "";
+  $("recFrequency").value = "mensual";
+  $("recDay").value = "15";
+  $("recAutoEmit").checked = false;
+  $("recOut").textContent = "";
+  $("recOut").className = "status";
+  $("recurringModal").style.display = "flex";
+  $("recReceptor").focus();
+}
+
+function closeRecurringModal() {
+  $("recurringModal").style.display = "none";
+}
+
+async function submitRecurring() {
+  const receptorRfc = $("recReceptor").value.trim().toUpperCase();
+  const monto = Number($("recMonto").value);
+  const concepto = $("recConcepto").value.trim();
+  const dayOfMonth = Number($("recDay").value);
+  if (!receptorRfc) { status($("recOut"), "RFC requerido.", "err"); return; }
+  if (!Number.isFinite(monto) || monto <= 0) { status($("recOut"), "Monto inválido.", "err"); return; }
+  if (!concepto) { status($("recOut"), "Concepto requerido.", "err"); return; }
+  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) { status($("recOut"), "Día del mes 1–31.", "err"); return; }
+  try {
+    await recurringFetch("create", {
+      receptorRfc,
+      receptorNombre: $("recNombre").value.trim(),
+      monto,
+      concepto,
+      frequency: $("recFrequency").value,
+      dayOfMonth,
+      autoEmit: $("recAutoEmit").checked,
+    });
+    closeRecurringModal();
+    status($("recurringOut"), "Recurrente creada.", "ok");
+    refreshRecurring();
+  } catch (err) {
+    status($("recOut"), "No se pudo: " + (err.message || err), "err");
+  }
 }
 
 $("openEmitidas").addEventListener("click", () => refreshEmitidas());
