@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { runAutoEmit } from "../../src/fin/autoEmitRun.js";
-import type { RecurringStore, RecurringInvoiceRecord, RecurringState } from "../../src/fin/recurringStore.js";
-import type { IdempotencyStore, IdempotencyRecord } from "../../src/sat/emision/idempotency.js";
-import type { FacturarResult } from "../../src/sat/emision/facturar.js";
+import { buildFacturarInputFromRecurring } from "../../src/fin/autoEmit.js";
+import type { RecurringInvoiceWire } from "../../src/fin/recurringClient.js";
+import type { EmitirFacturaResult } from "../../src/sat/emision/emitirFactura.js";
 
 const PREFILL = {
   receptorNombre: "ACME SA de CV",
@@ -27,107 +27,147 @@ const PREFILL = {
   ],
 };
 
-function makeStore(records: RecurringInvoiceRecord[]): RecurringStore & { state: RecurringState } {
-  const store: RecurringStore & { state: RecurringState } = {
-    state: { confirmed: records, ignored: [], emitted: [] },
-    async load() { return this.state; },
-    async confirm(rec) { this.state.confirmed = [...this.state.confirmed.filter((c) => c.receptorRfc !== rec.receptorRfc), rec]; return this.state; },
-    async ignore(rfc) { this.state.confirmed = this.state.confirmed.filter((c) => c.receptorRfc !== rfc); return this.state; },
-    async hasEmitted(rfc) { return this.state.emitted.includes(rfc); },
-    async markEmitted(rfc) { if (!this.state.emitted.includes(rfc)) this.state.emitted.push(rfc); },
-    async markAutoEmitted(rfc, date) { this.state.confirmed = this.state.confirmed.map((c) => (c.receptorRfc === rfc ? { ...c, lastEmittedDate: date } : c)); },
-  };
-  return store;
-}
-
-function makeIdempotency(): IdempotencyStore & { map: Map<string, IdempotencyRecord> } {
-  const store: IdempotencyStore & { map: Map<string, IdempotencyRecord> } = {
-    map: new Map(),
-    async get(key) { return this.map.get(key) ?? null; },
-    async set(key, rec) { this.map.set(key, rec); },
-  };
-  return store;
-}
-
-const RESULT: FacturarResult = {
-  uuid: "uuid-1",
-  xmlTimbrado: "<x/>",
-  localPath: "/tmp/x.xml",
-  extracto: { uuid: "uuid-1", fecha: "2027-01-02", total: 1160 } as never,
-};
-
-const BASE = {
-  receptorRfc: "XAXX010101000",
+const WIRE: RecurringInvoiceWire = {
+  id: "r1",
+  taxpayerId: "tp",
   emisorRfc: "EMIS123456789",
-  intervalDays: 30,
-  averageAmount: 1160,
-  lastDate: "2026-12-01",
-  confirmedAt: "2026-12-22T00:00:00Z",
-  prefill: PREFILL,
+  receptorRfc: "XAXX010101000",
+  receptorNombre: "ACME SA de CV",
+  codigoPostal: "01234",
+  regimenFiscalReceptor: "601",
+  usoCfdi: "G03",
+  monto: 1160,
+  concepto: "Suscripción",
+  frequency: "mensual",
+  dayOfMonth: 15,
   autoEmit: true,
+  paused: false,
+  estado: "due",
+  nextDueDate: "2027-01-15",
+  prefill: PREFILL,
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
 };
 
-describe("runAutoEmit", () => {
-  test("emite la factura vencida y setea lastEmittedDate", async () => {
-    const store = makeStore([{ ...BASE }]);
-    const idem = makeIdempotency();
-    let facturarCalled = 0;
+function result(uuid = "uuid-1", replay = false): EmitirFacturaResult {
+  if (replay) return { idempotentReplay: true, uuid, total: 1160 };
+  return {
+    idempotentReplay: false,
+    uuid,
+    xmlTimbrado: "<x/>",
+    localPath: "/tmp/x.xml",
+    extracto: { uuid, fecha: "2027-01-15", total: 1160 } as never,
+    pdf: null,
+    pdfError: null,
+    emailStatus: "skipped",
+    emailError: null,
+    uploadStatus: "ok",
+    uploadError: null,
+    serie: "A",
+    folio: "1",
+  };
+}
+
+describe("runAutoEmit (motor único S11)", () => {
+  test("emite el lote due vía emitirFactura + claim atómico", async () => {
+    const claimed: string[] = [];
+    let capturedInput: { receptor: { rfc: string } } | null = null;
     const res = await runAutoEmit({
-      recurringStore: store,
-      facturar: async () => { facturarCalled += 1; return RESULT; },
-      facturarDeps: {} as never,
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [WIRE],
+        claim: async (_rfc, id) => {
+          claimed.push(id);
+        },
+      },
+      emitirFactura: async (input, idemKey) => {
+        capturedInput = input as never;
+        expect(idemKey).toBe("auto-emit:EMIS123456789:r1:2027-01-15");
+        return result();
+      },
+      emitirDeps: {} as never,
       getRegimenFiscal: async () => "606",
-      idempotencyStore: idem,
-      now: () => new Date("2027-01-02T00:00:00Z"),
     });
-    expect(facturarCalled).toBe(1);
-    expect(res.results).toEqual([{ receptorRfc: "XAXX010101000", status: "emitted", uuid: "uuid-1" }]);
-    expect(store.state.confirmed[0].lastEmittedDate).toBe("2027-01-02");
+    expect(res.results).toEqual([
+      { id: "r1", receptorRfc: "XAXX010101000", status: "emitted", uuid: "uuid-1" },
+    ]);
+    expect(claimed).toEqual(["r1"]);
+    expect(capturedInput?.receptor.rfc).toBe("XAXX010101000");
   });
 
-  test("skippea por drift", async () => {
-    const store = makeStore([{ ...BASE, averageAmount: 100 }]); // drift >30%
-    let facturarCalled = 0;
+  test("skip_no_regimen si no resuelve el régimen", async () => {
     const res = await runAutoEmit({
-      recurringStore: store,
-      facturar: async () => { facturarCalled += 1; return RESULT; },
-      facturarDeps: {} as never,
-      getRegimenFiscal: async () => "606",
-      idempotencyStore: makeIdempotency(),
-      now: () => new Date("2027-01-02T00:00:00Z"),
+      taxpayerRfc: "EMIS123456789",
+      backend: { listDue: async () => [WIRE], claim: async () => {} },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => null,
     });
-    expect(facturarCalled).toBe(0);
-    expect(res.results[0].status).toBe("skip_drift");
+    expect(res.results[0].status).toBe("skip_no_regimen");
   });
 
-  test("no re-emite el mismo ciclo (idempotencia)", async () => {
-    const store = makeStore([{ ...BASE, lastEmittedDate: "2027-01-01" }]);
-    let facturarCalled = 0;
+  test("skip_no_prefill si la recurrente no tiene conceptos", async () => {
     const res = await runAutoEmit({
-      recurringStore: store,
-      facturar: async () => { facturarCalled += 1; return RESULT; },
-      facturarDeps: {} as never,
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [{ ...WIRE, prefill: { ...PREFILL, conceptos: [] } }],
+        claim: async () => {},
+      },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
       getRegimenFiscal: async () => "606",
-      idempotencyStore: makeIdempotency(),
-      now: () => new Date("2027-01-02T00:00:00Z"),
     });
-    expect(facturarCalled).toBe(0);
-    expect(res.results).toEqual([]);
+    expect(res.results[0].status).toBe("skip_no_prefill");
   });
 
-  test("inyecta la razón social del perfil en el FacturarInput (getEmisorNombre)", async () => {
-    const store = makeStore([{ ...BASE }]);
-    let captured: { emisorNombre?: string } | null = null;
+  test("idempotentReplay no vuelve a claim (ya emitida este ciclo)", async () => {
+    let claimed = 0;
     const res = await runAutoEmit({
-      recurringStore: store,
-      facturar: async (input) => { captured = input; return RESULT; },
-      facturarDeps: {} as never,
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [WIRE],
+        claim: async () => {
+          claimed += 1;
+        },
+      },
+      emitirFactura: async () => result("uuid-1", true),
+      emitirDeps: {} as never,
       getRegimenFiscal: async () => "606",
-      getEmisorNombre: async () => "EVOLUGITAL S.A.S. DE C.V.",
-      idempotencyStore: makeIdempotency(),
-      now: () => new Date("2027-01-02T00:00:00Z"),
     });
     expect(res.results[0].status).toBe("emitted");
-    expect(captured?.emisorNombre).toBe("EVOLUGITAL S.A.S. DE C.V.");
+    expect(claimed).toBe(0);
+  });
+
+  test("un error de emisión no rompe el lote", async () => {
+    const res = await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: { listDue: async () => [WIRE], claim: async () => {} },
+      emitirFactura: async () => {
+        throw new Error("PAC unavailable");
+      },
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+    });
+    expect(res.results[0].status).toBe("error");
+    expect(res.results[0].error).toBe("PAC unavailable");
+  });
+});
+
+describe("buildFacturarInputFromRecurring", () => {
+  test("mapea prefill + receptor a FacturarInput", () => {
+    const input = buildFacturarInputFromRecurring(WIRE, "EMIS123456789", "606")!;
+    expect(input.emisorRfc).toBe("EMIS123456789");
+    expect(input.emisorRegimenFiscal).toBe("606");
+    expect(input.receptor.rfc).toBe("XAXX010101000");
+    expect(input.conceptos).toHaveLength(1);
+    expect(input.metodoPago).toBe("PUE");
+    expect(input.formaPago).toBe("03");
+  });
+
+  test("sin conceptos → null", () => {
+    expect(
+      buildFacturarInputFromRecurring({ ...WIRE, prefill: { ...PREFILL, conceptos: [] } }, "E", "606"),
+    ).toBeNull();
+    expect(buildFacturarInputFromRecurring({ ...WIRE, prefill: undefined }, "E", "606")).toBeNull();
   });
 });

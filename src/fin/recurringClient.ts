@@ -14,6 +14,30 @@ export interface RecurringClientConfig {
   fetchFn?: typeof fetch;
 }
 
+/** Shape de wire de una recurrente devuelta por el backend (list/create/claim). */
+export interface RecurringInvoiceWire {
+  id: string;
+  taxpayerId: string;
+  emisorRfc: string;
+  receptorRfc: string;
+  receptorNombre: string;
+  codigoPostal?: string;
+  regimenFiscalReceptor?: string;
+  usoCfdi?: string;
+  monto: number;
+  concepto: string;
+  frequency: string;
+  dayOfMonth: number;
+  autoEmit: boolean;
+  paused: boolean;
+  estado: 'due' | 'emitted';
+  nextDueDate?: string;
+  end?: unknown;
+  prefill?: import("./recurringStore.js").RecurringInvoicePrefill;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** Error tipado para un 404 (recurrente inexistente). */
 export class RecurringNotFoundError extends Error {
   constructor() {

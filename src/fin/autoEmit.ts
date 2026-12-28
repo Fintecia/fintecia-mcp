@@ -14,6 +14,7 @@ import type {
   RecurringConcepto,
   RecurringTaxLine,
 } from "./recurringStore.js";
+import type { RecurringInvoiceWire } from "./recurringClient.js";
 import type { FacturarInput } from "../sat/emision/facturar.js";
 import type {
   ReceptorInput,
@@ -134,4 +135,38 @@ export function driftExceeds(rec: RecurringInvoiceRecord): boolean {
   const avg = rec.averageAmount;
   if (avg <= 0) return false;
   return Math.abs(prefillTotal(p) - avg) > avg * DRIFT_TOLERANCE;
+}
+
+/**
+ * Arma el `FacturarInput` desde una recurrente del backend (shape wire) + emisor
+ * (FEP #268, S8). Devuelve `null` si no hay prefill/conceptos (no se puede
+ * emitir). Para PPD fuerza `formaPago = "99"` (el impuesto se resuelve en el REC).
+ */
+export function buildFacturarInputFromRecurring(
+  rec: RecurringInvoiceWire,
+  emisorRfc: string,
+  emisorRegimenFiscal: string,
+): FacturarInput | null {
+  const p = rec.prefill;
+  if (!p || p.conceptos.length === 0) return null;
+  const isPpd = p.metodoPago === "PPD";
+  const receptor: ReceptorInput = {
+    rfc: rec.receptorRfc,
+    nombre: rec.receptorNombre || p.receptorNombre || "",
+    codigoPostal: rec.codigoPostal || p.receptorCodigoPostal || "",
+    regimenFiscalReceptor:
+      rec.regimenFiscalReceptor || p.receptorRegimenFiscalReceptor || "",
+    usoCfdi: rec.usoCfdi || p.receptorUsoCFDI || "",
+  };
+  return {
+    emisorRfc,
+    emisorRegimenFiscal,
+    receptor,
+    conceptos: p.conceptos.map(mapConcepto),
+    formaPago: isPpd ? "99" : (p.formaPago ?? "01"),
+    metodoPago: isPpd ? "PPD" : "PUE",
+    moneda: p.moneda || "MXN",
+    exportacion: "01",
+    lugarExpedicion: p.lugarExpedicion ?? "",
+  };
 }

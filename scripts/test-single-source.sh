@@ -68,6 +68,19 @@ printf 'deriveClientCandidates(entries);\n' > "$TMP/src/onboard/server.ts"
 printf '// limpio\n' > "$TMP/src/handlers.ts"
 run_guard; assert_exit 1 "deriveClientCandidates( → exit 1"
 
+# ── Un solo motor de emisión (FEP #268 S11) ──
+mkdir -p "$TMP/src/fin" "$TMP/src/sat/emision"
+# facturar( en un archivo no permitido (autoEmitRun.ts) → exit 1.
+printf 'facturar(input, deps);\n' > "$TMP/src/fin/autoEmitRun.ts"
+printf '// limpio\n' > "$TMP/src/handlers.ts"
+printf '// limpio\n' > "$TMP/src/onboard/server.ts"
+run_guard; assert_exit 1 "facturar( en autoEmitRun.ts → exit 1 (un solo motor)"
+
+# facturar( SOLO permitido en emitirFactura.ts → exit 0.
+printf 'facturar(input, deps);\n' > "$TMP/src/sat/emision/emitirFactura.ts"
+printf '// limpio\n' > "$TMP/src/fin/autoEmitRun.ts"
+run_guard; assert_exit 0 "facturar( en emitirFactura.ts → permitido"
+
 # Entry point ausente → exit 1 (fail-closed).
 rm -f "$TMP/src/handlers.ts"
 printf '// limpio\n' > "$TMP/src/onboard/server.ts"

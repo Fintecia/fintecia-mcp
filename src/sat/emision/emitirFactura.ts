@@ -47,6 +47,12 @@ export interface EmitirFacturaDeps {
   recurringStore: RecurringStore;
   /** Telemetría invoice_issued (opcional; ausente en tests). */
   emit?: (event: string, data?: Record<string, unknown>) => void;
+  /**
+   * Override del `origin` del evento invoice_issued (FEP #268 S5): el auto-emit
+   * pasa `auto`; la emisión manual de una recurrente pasa `recurring`. Si no se
+   * provee, se deriva del store local (compat con el flujo manual).
+   */
+  origin?: 'manual' | 'recurring' | 'auto';
   /** Transporte backend para email + upload del extracto. */
   backend: EmitirBackendDeps;
 }
@@ -107,9 +113,10 @@ export async function emitirFactura(
     const receptorRfc = factura.receptor.rfc;
     const first = !(await deps.recurringStore.hasEmitted(receptorRfc));
     const state = await deps.recurringStore.load();
-    const origin = state.confirmed.some((c) => c.receptorRfc === receptorRfc)
-      ? "recurring"
-      : "manual";
+    const origin = deps.origin ??
+      (state.confirmed.some((c) => c.receptorRfc === receptorRfc)
+        ? "recurring"
+        : "manual");
     await deps.recurringStore.markEmitted(receptorRfc);
     deps.emit?.("invoice_issued", { origin, is_new_receptor: first });
   }

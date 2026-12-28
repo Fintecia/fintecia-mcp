@@ -46,7 +46,6 @@ import { solicitudCsd } from "./sat/csd-solicitud/solicitud.js";
 import { derToPem } from "./sat/csd-solicitud/pem.js";
 import type { FielStore } from "./fiel/store.js";
 import {
-  facturar,
   type FacturarInput,
 } from "./sat/emision/facturar.js";
 import { emitirFactura } from "./sat/emision/emitirFactura.js";
@@ -68,10 +67,10 @@ import {
 } from "./sat/emision/emitidos-store.js";
 import { FileRecurringStore, type RecurringStore, type RecurringInvoicePrefill } from "./fin/recurringStore.js";
 import { FileIgnoredCandidatesStore, type IgnoredCandidatesStore } from "./fin/ignoredCandidates.js";
-import { RecurringClient } from "./fin/recurringClient.js";
+import { RecurringClient, type RecurringInvoiceWire } from "./fin/recurringClient.js";
 import { frequencyFromIntervalDays } from "./fin/recurringCreate.js";
 import { FileFolioStore, type FolioStore } from "./fin/folioStore.js";
-import { runAutoEmit } from "./fin/autoEmitRun.js";
+import { runAutoEmit, type RecurringEmissionBackend } from "./fin/autoEmitRun.js";
 
 /**
  * #195 — resuelve el `periodKey` de `fintecia_financials`. `periodKey`
@@ -215,6 +214,116 @@ function toFacturarInput(input: Record<string, unknown>): FacturarInput {
     ...(input.serie != null ? { serie: String(input.serie) } : {}),
     ...(input.folio != null ? { folio: String(input.folio) } : {}),
   };
+}
+
+/**
+ * FEP #268 T4 — motor ÚNICO de auto-emisión (S11): emite el lote `due` con
+ * `emitirFactura()` (post-timbrado completo S5) y hace el claim atómico
+ * `due → emitted` (S8). Reemplaza el motor viejo (FEP #251) que emitía sin el
+ * post-timbrado completo desde el download loop. Se invoca desde el tool
+ * `fintecia_facturas_recurrentes` action `emit-due` (aprobación batch).
+ */
+export async function emitDueInvoices(
+  deps: HandlerDeps,
+  taxpayerRfc: string,
+): Promise<unknown> {
+  const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
+  const emitidosStore =
+    deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
+  const folioStore = deps.folioStore ?? new FileFolioStore();
+  const recurringClient = new RecurringClient({
+    baseUrl: deps.uploadBaseUrl ?? "",
+    getAuthToken: deps.getAuthToken ?? (async () => null),
+    fetchFn: deps.fetchFn,
+  });
+  const readClient = new ReadClient({
+    baseUrl: deps.uploadBaseUrl ?? "",
+    getAuthToken: deps.getAuthToken ?? (async () => null),
+    fetchFn: deps.fetchFn,
+  });
+
+  let profile: unknown | null = null;
+  const getRegimenFiscal = async (emisorRfc: string): Promise<string | null> => {
+    if (profile === null) {
+      try {
+        profile = await readClient.readRaw("/api/v1/mcp/profile");
+      } catch {
+        return null;
+      }
+    }
+    const taxpayers = (profile as {
+      taxpayers?: Array<{
+        rfc?: string | null;
+        regimenFiscal?: string | null;
+        regimenesFiscales?: string[] | null;
+      }>;
+    }).taxpayers ?? [];
+    const tp = taxpayers.find(
+      (t) => (t.rfc ?? "").toUpperCase() === emisorRfc.toUpperCase(),
+    );
+    if (!tp) return null;
+    return tp.regimenFiscal ?? tp.regimenesFiscales?.[0] ?? null;
+  };
+
+  const getEmisorNombre = async (emisorRfc: string): Promise<string | null> => {
+    if (profile === null) {
+      try {
+        profile = await readClient.readRaw("/api/v1/mcp/profile");
+      } catch {
+        return null;
+      }
+    }
+    return razonSocialFromProfile(profile, emisorRfc);
+  };
+
+  // `facturar` (dentro de emitirFactura) llama `loadFiel(rfc)` ANTES que
+  // `stamp(xml)`; capturar el RFC del emisor acá deja que `stamp` firme el
+  // taxpayer correcto por record.
+  let currentEmisorRfc = "";
+  const emitirDeps = {
+    facturarDeps: {
+      loadFiel: (rfc: string, tipo?: Parameters<FielProvider["load"]>[1]) => {
+        currentEmisorRfc = rfc;
+        return fielProvider.load(rfc, tipo);
+      },
+      stamp: (xmlSellado: string) =>
+        makeStampViaBackend({
+          baseUrl: deps.uploadBaseUrl ?? "",
+          taxpayerRfc: currentEmisorRfc,
+          getAuthToken: deps.getAuthToken ?? (async () => null),
+          fetchFn: deps.fetchFn,
+        })(xmlSellado),
+      emitidosStore,
+    },
+    folioStore,
+    idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
+    recurringStore: deps.recurringStore ?? new FileRecurringStore(),
+    emit: deps.emit,
+    origin: "auto" as const,
+    backend: {
+      baseUrl: deps.uploadBaseUrl,
+      getAuthToken: deps.getAuthToken,
+      fetchFn: deps.fetchFn,
+    },
+  };
+
+  const backend: RecurringEmissionBackend = {
+    listDue: async (rfc) => {
+      const body = (await recurringClient.list(rfc)) as { recurring?: RecurringInvoiceWire[] };
+      return (body.recurring ?? []).filter((r) => r.estado === "due");
+    },
+    claim: (rfc, id) => recurringClient.claim(rfc, id),
+  };
+
+  return runAutoEmit({
+    taxpayerRfc,
+    backend,
+    emitirFactura,
+    emitirDeps,
+    getRegimenFiscal,
+    getEmisorNombre,
+    notify: deps.emit,
+  });
 }
 
 export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler> {
@@ -437,7 +546,7 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
     // Acciones CRUD id-based sobre el backend (config sincronizada, S4). El
     // store local queda solo para el tracking de `emitted` (emitirFactura) y
     // la migración one-shot (T5).
-    const known = ["list", "suggest", "create", "update", "pause", "resume", "delete", "claim"];
+    const known = ["list", "suggest", "create", "update", "pause", "resume", "delete", "claim", "emit-due"];
     if (!known.includes(action)) {
       return json(await recurringClient.list(taxpayerRfc));
     }
@@ -446,6 +555,12 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
       return json(
         await recurringClient.request(action, taxpayerRfc),
       );
+    }
+
+    if (action === "emit-due") {
+      // Motor único de auto-emisión (S11): emite el lote due con emitirFactura
+      // (post-timbrado completo) y claim atómico due→emitted.
+      return json(await emitDueInvoices(deps, taxpayerRfc));
     }
 
     if (action === "create") {
@@ -998,102 +1113,11 @@ export function createAutoDownloadController(
   // stop→start del loop (apply re-crea el trigger pero reusa el store).
   const jobStore = deps.jobStore ?? new InMemoryJobStore();
 
-  // Step de auto-emisión (FEP #251 T2): al final de cada tick de descarga,
-  // emite las facturas recurrentes vencidas con `autoEmit`. Un error acá NO
-  // rompe el loop de descarga (se reporta por telemetry `auto_emit_error`).
-  const autoEmitStep = async (): Promise<void> => {
-    try {
-      const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
-      const emitidosStore =
-        deps.emitidosStore ?? new FileEmitidosStore(undefined, deps.cifradoBinario);
-      const folioStore = deps.folioStore ?? new FileFolioStore();
-      const readClient = new ReadClient({
-        baseUrl: deps.uploadBaseUrl ?? "",
-        getAuthToken: deps.getAuthToken ?? (async () => null),
-        fetchFn: deps.fetchFn,
-      });
-
-      // Régimen fiscal del emisor — leído UNA vez por tick (cache) desde el
-      // perfil. Shape real (mvp `functions/src/mcp/read.ts#profileHandler`):
-      //   { uid, taxpayers: [{ rfc, regimenFiscal, regimenesFiscales, ... }] }
-      let profile: unknown | null = null;
-      const getRegimenFiscal = async (emisorRfc: string): Promise<string | null> => {
-        if (profile === null) {
-          try {
-            profile = await readClient.readRaw("/api/v1/mcp/profile");
-          } catch {
-            return null; // sin perfil → no se puede resolver el régimen
-          }
-        }
-        const taxpayers = (profile as {
-          taxpayers?: Array<{
-            rfc?: string | null;
-            regimenFiscal?: string | null;
-            regimenesFiscales?: string[] | null;
-          }>;
-        }).taxpayers ?? [];
-        const tp = taxpayers.find(
-          (t) => (t.rfc ?? "").toUpperCase() === emisorRfc.toUpperCase(),
-        );
-        if (!tp) return null;
-        // régimen: primario `regimenFiscal`, con fallback al primer elemento
-        // de `regimenesFiscales`.
-        return tp.regimenFiscal ?? tp.regimenesFiscales?.[0] ?? null;
-      };
-
-      // Razón social exacta del emisor (perfil fiscal) — mismo perfil cacheado.
-      const getEmisorNombre = async (emisorRfc: string): Promise<string | null> => {
-        if (profile === null) {
-          try {
-            profile = await readClient.readRaw("/api/v1/mcp/profile");
-          } catch {
-            return null;
-          }
-        }
-        return razonSocialFromProfile(profile, emisorRfc);
-      };
-
-      // `facturar` llama `loadFiel(rfc)` ANTES que `stamp(xml)`, y el loop de
-      // `runAutoEmit` es secuencial (await por record), así que capturar el RFC
-      // del emisor acá deja que `stamp` firme el taxpayer correcto por record.
-      let currentEmisorRfc = "";
-      const facturarDeps = {
-        loadFiel: (rfc: string, tipo?: Parameters<FielProvider["load"]>[1]) => {
-          currentEmisorRfc = rfc;
-          return fielProvider.load(rfc, tipo);
-        },
-        stamp: (xmlSellado: string) =>
-          makeStampViaBackend({
-            baseUrl: deps.uploadBaseUrl ?? "",
-            taxpayerRfc: currentEmisorRfc,
-            getAuthToken: deps.getAuthToken ?? (async () => null),
-            fetchFn: deps.fetchFn,
-          })(xmlSellado),
-        emitidosStore,
-      };
-
-      await runAutoEmit({
-        recurringStore: deps.recurringStore ?? new FileRecurringStore(),
-        facturar,
-        facturarDeps,
-        getRegimenFiscal,
-        getEmisorNombre,
-        idempotencyStore: deps.idempotencyStore ?? new FileIdempotencyStore(),
-        nextFolio: (emisorRfc) => folioStore.nextFolio(emisorRfc),
-        notify: deps.emit,
-      });
-    } catch (err) {
-      deps.emit?.("auto_emit_error", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-
   const makeTrigger = (): (() => Promise<void>) =>
     createAutoDownloadTrigger(
       deps,
       (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-      { ...opts, enabledRfcs: new Set(settings.enabledRfcs), afterTick: autoEmitStep },
+      { ...opts, enabledRfcs: new Set(settings.enabledRfcs) },
     );
 
   // El trigger actual refleja `settings` (los enabledRfcs del momento).
@@ -1121,7 +1145,7 @@ export function createAutoDownloadController(
       const oneOff = createAutoDownloadTrigger(
         deps,
         (job, material, args) => runDownloadJob(job, material, args, { deps, jobStore }),
-        { ...opts, enabledRfcs: new Set([rfc.trim().toUpperCase()]), afterTick: autoEmitStep },
+        { ...opts, enabledRfcs: new Set([rfc.trim().toUpperCase()]) },
       );
       await oneOff();
       return;
