@@ -222,11 +222,18 @@ function toFacturarInput(input: Record<string, unknown>): FacturarInput {
  * `emitirFactura()` (post-timbrado completo S5) y hace el claim atómico
  * `due → emitted` (S8). Reemplaza el motor viejo (FEP #251) que emitía sin el
  * post-timbrado completo desde el download loop. Se invoca desde el tool
- * `fintecia_facturas_recurrentes` action `emit-due` (aprobación batch).
+ * `fintecia_facturas_recurrentes` action `emit-due`.
+ *
+ * Aprobación explícita (S8):
+ *   - batch (`onlyId` undefined): emite las `due` "pendientes de aprobación";
+ *     las "vencidas" NO entran (se deciden una a una).
+ *   - individual (`onlyId`): emite SOLO esa recurrente — para "vencida" es el
+ *     "emitir tarde" explícito (CFDI con Fecha = expedición real, S13).
  */
 export async function emitDueInvoices(
   deps: HandlerDeps,
   taxpayerRfc: string,
+  onlyId?: string,
 ): Promise<unknown> {
   const fielProvider = deps.fielProvider ?? new InMemoryFielProvider();
   const emitidosStore =
@@ -324,6 +331,7 @@ export async function emitDueInvoices(
     getRegimenFiscal,
     getEmisorNombre,
     notify: deps.emit,
+    ...(onlyId ? { onlyId } : {}),
   });
 }
 
@@ -560,8 +568,13 @@ export function createHandlers(deps: HandlerDeps = {}): Map<string, ToolHandler>
 
     if (action === "emit-due") {
       // Motor único de auto-emisión (S11): emite el lote due con emitirFactura
-      // (post-timbrado completo) y claim atómico due→emitted.
-      return json(await emitDueInvoices(deps, taxpayerRfc));
+      // (post-timbrado completo) y claim atómico due→emitted. Con `id` emite
+      // solo esa recurrente (aprobación individual / emitir tarde, S8).
+      const onlyId =
+        typeof input.id === "string" && input.id.trim() !== ""
+          ? input.id.trim()
+          : undefined;
+      return json(await emitDueInvoices(deps, taxpayerRfc, onlyId));
     }
 
     if (action === "migrate") {

@@ -44,6 +44,8 @@ export interface AutoEmitDeps {
   getEmisorNombre?: (emisorRfc: string) => Promise<string | null>;
   notify?: (event: string, data?: Record<string, unknown>) => void;
   now?: () => Date;
+  /** Aprobación individual: emitir SOLO esta recurrente (una a una, S8). */
+  onlyId?: string;
 }
 
 export type AutoEmitStatus = "emitted" | "skip_no_prefill" | "skip_no_regimen" | "error";
@@ -63,16 +65,24 @@ export interface AutoEmitResult {
 export async function runAutoEmit(deps: AutoEmitDeps): Promise<AutoEmitResult> {
   const due = await deps.backend.listDue(deps.taxpayerRfc);
   const results: AutoEmitItemResult[] = [];
+  const now = deps.now?.() ?? new Date();
 
   for (const rec of due) {
-    // Modo de fallo (S9): una due emitida TARDE (fuera del buffer del mes de
-    // vencimiento) es leading indicator de churn. Se reporta y se emite igual
-    // (S13: nunca se descarta; se arrastra como CFDI propio).
-    if (deriveUiState(rec, deps.now?.() ?? new Date()) === "vencida") {
+    // Aprobación individual (S8): emitir SOLO la recurrente pedida, una a una.
+    if (deps.onlyId && rec.id !== deps.onlyId) continue;
+
+    const vencida = deriveUiState(rec, now) === "vencida";
+    if (vencida) {
+      // Modo de fallo (S9): una due emitida TARDE (fuera del buffer del mes de
+      // vencimiento) es leading indicator de churn.
       deps.notify?.("recurring_due_expired", {
         id: rec.id,
         nextDueDate: rec.nextDueDate,
       });
+      // Batch (sin `onlyId`): la vencida NO se emite — se decide una a una
+      // (emitir tarde / cancelar, S8). Individual (`onlyId`): sí, es el
+      // "emitir tarde" explícito (CFDI con Fecha = expedición real, S13).
+      if (!deps.onlyId) continue;
     }
 
     const regimen = await deps.getRegimenFiscal(rec.emisorRfc);

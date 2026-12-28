@@ -23,7 +23,7 @@ import { parseCfdiXml } from "../sat/cfdi/parser.js";
 import { derivarCandidatos } from "../fin/clientCandidates.js";
 import { readAutoDownloadSettings } from "../config.js";
 import { autoDownloadAction } from "../sat/autoDownloadAction.js";
-import type { AutoDownloadController, TelemetryEmitter } from "../handlers.js";
+import { emitDueInvoices, type AutoDownloadController, type TelemetryEmitter } from "../handlers.js";
 import { buildNotifications } from "./notifications.js";
 import type { CifradoBinario } from "../sat/cifrado.js";
 import type { FacturarInput } from "../sat/emision/facturar.js";
@@ -280,6 +280,7 @@ function html(config: Record<string, string>, localAuthUrl: string | null): stri
   <h1>Mis recurrentes</h1>
   <p class="subtitle">Facturas que se repiten cada período. La configuración se sincroniza con tu cuenta (multi-máquina); la firma queda en tu máquina.</p>
   <button id="newRecurring" class="btn btn-primary" style="margin-top:12px">+ Nueva recurrente</button>
+  <button id="approveDue" class="btn btn-primary" style="margin-top:12px;display:none">Aprobar pendientes</button>
   <div id="recurringList"></div>
   <button id="backToEfirmas" class="btn" style="margin-top:12px">← Volver</button>
   <div id="recurringOut" class="status"></div>
@@ -589,6 +590,7 @@ async function relink(rfc) {
 $("openRecurring").addEventListener("click", () => refreshRecurring());
 $("backToEfirmas").addEventListener("click", () => refreshList());
 $("newRecurring").addEventListener("click", openRecurringModal);
+$("approveDue").addEventListener("click", () => approveRecurring());
 $("recCancel").addEventListener("click", closeRecurringModal);
 $("recSubmit").addEventListener("click", submitRecurring);
 
@@ -646,12 +648,23 @@ function renderRecurring(list) {
   if (!list || list.length === 0) {
     el.innerHTML = "";
     status($("recurringOut"), "No tenés recurrentes todavía.", "info");
+    $("approveDue").style.display = "none";
     const cta = document.createElement("button");
     cta.className = "btn btn-primary";
     cta.textContent = "Creá tu primera recurrente";
     cta.addEventListener("click", openRecurringModal);
     el.appendChild(cta);
     return;
+  }
+  // Botón batch: solo las "pendientes de aprobación" (due dentro del buffer de
+  // emisión). Las "vencidas" NO entran: se deciden una a una (S8).
+  const pendientes = list.filter((r) => deriveUiState(r) === "pendiente").length;
+  const approveAllBtn = $("approveDue");
+  if (pendientes > 0) {
+    approveAllBtn.style.display = "";
+    approveAllBtn.textContent = "Aprobar " + pendientes + " pendientes";
+  } else {
+    approveAllBtn.style.display = "none";
   }
   let visible = LIST_PAGE_SIZE;
   const draw = () => {
@@ -679,6 +692,15 @@ function renderRecurring(list) {
 
       const actions = document.createElement("div");
       actions.style.marginTop = "8px";
+      // Aprobación individual (S8): "pendiente" = aprobar; "vencida" = emitir
+      // tarde (una a una, fuera del batch).
+      if (st === "pendiente" || st === "vencida") {
+        const approveBtn = document.createElement("button");
+        approveBtn.className = "btn btn-primary";
+        approveBtn.textContent = st === "vencida" ? "Emitir tarde" : "Aprobar";
+        approveBtn.addEventListener("click", () => approveRecurring(rec.id));
+        actions.appendChild(approveBtn);
+      }
       const pauseBtn = document.createElement("button");
       pauseBtn.className = "btn";
       pauseBtn.textContent = rec.paused ? "Reanudar" : "Pausar";
@@ -715,6 +737,48 @@ function renderRecurringError(err) {
   retry.textContent = "Reintentar";
   retry.addEventListener("click", refreshRecurring);
   $("recurringList").appendChild(retry);
+}
+
+// Aprobación explícita (S8): sin "id" emite el lote de "pendientes"; con "id"
+// emite solo esa recurrente (la "vencida" = emitir tarde). El motor corre local
+// (firma CSD en máquina) vía /api/recurring-emit.
+async function approveRecurring(id) {
+  const efirmas = (await (await fetch("/efirmas")).json()).efirmas || [];
+  const rfc = efirmas[0]?.rfc;
+  if (!rfc) { status($("recurringOut"), "Carga una e-firma primero.", "err"); return; }
+  status($("recurringOut"), id ? "Emitiendo recurrente…" : "Aprobando pendientes…", "info");
+  try {
+    const res = await fetch("/api/recurring-emit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ taxpayerRfc: rfc, ...(id ? { id } : {}) }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || ("status " + res.status));
+    const results = body.results || [];
+    const emitidas = results.filter((r) => r.status === "emitted").length;
+    const fallos = results.filter((r) => r.status !== "emitted");
+    if (id) {
+      status(
+        $("recurringOut"),
+        emitidas === 1
+          ? "Aprobada y emitida."
+          : "No se pudo emitir: " + (fallos[0]?.error || "revisá los datos"),
+        emitidas === 1 ? "ok" : "err",
+      );
+    } else {
+      status(
+        $("recurringOut"),
+        emitidas === results.length
+          ? "Aprobadas " + emitidas + " de " + results.length + "."
+          : "Emitidas " + emitidas + " de " + results.length + " · " + fallos.length + " con error.",
+        fallos.length ? "err" : "ok",
+      );
+    }
+    refreshRecurring();
+  } catch (err) {
+    status($("recurringOut"), "No se pudo: " + (err.message || err), "err");
+  }
 }
 
 async function togglePause(rec) {
@@ -1396,6 +1460,52 @@ export async function startOnboardServer(
             run: (input) => recurringAction(recurring, input),
           });
           send(result.status, result.body);
+          return;
+        }
+
+        // Aprobación batch/individual de recurrentes due (FEP #268 S8). Sin
+        // `id` emite el lote de "pendientes de aprobación"; con `id` emite solo
+        // esa recurrente (la "vencida" = emitir tarde). El motor corre local
+        // (firma CSD en la máquina) y hace el claim atómico due→emitted vía
+        // backend. Loopback + session + rate limit, igual que /api/emitir.
+        if (req.method === "POST" && req.url === "/api/recurring-emit") {
+          const idToken = await requireFreshIdToken();
+          if (!idToken) return;
+          if (!emitirLimiter.allow()) {
+            send(429, { ok: false, error: "rate_limit_exceeded" });
+            return;
+          }
+          try {
+            const { taxpayerRfc, id } = JSON.parse(await readBody(req)) as {
+              taxpayerRfc?: string;
+              id?: string;
+            };
+            const rfc = (taxpayerRfc ?? "").trim().toUpperCase();
+            if (!rfc) {
+              send(400, { ok: false, error: "taxpayerRfc requerido" });
+              return;
+            }
+            const onlyId =
+              typeof id === "string" && id.trim() !== "" ? id.trim() : undefined;
+            const result = (await emitDueInvoices(
+              {
+                fielProvider: new KeychainFielProvider(store, keychain),
+                emitidosStore: new FileEmitidosStore(undefined, cifrado),
+                folioStore,
+                idempotencyStore: new FileIdempotencyStore(),
+                recurringStore: recurring,
+                emit,
+                uploadBaseUrl: API_BASE_URL,
+                getAuthToken: async () =>
+                  session.getFreshIdToken(FIREBASE_WEB_CONFIG.apiKey),
+              },
+              rfc,
+              onlyId,
+            )) as { results?: Array<{ status?: string; error?: string }> };
+            send(200, { ok: true, results: result.results ?? [] });
+          } catch (err) {
+            send(500, { ok: false, error: (err as Error).message });
+          }
           return;
         }
 

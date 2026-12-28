@@ -183,6 +183,80 @@ describe("runAutoEmit (motor único S11)", () => {
     });
     expect(events).not.toContain("recurring_due_expired");
   });
+
+  test("onlyId emite solo la recurrente pedida (aprobación individual, S8)", async () => {
+    const other = { ...WIRE, id: "r2", receptorRfc: "XAXX010101001" };
+    const claimed: string[] = [];
+    const res = await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [WIRE, other],
+        claim: async (_rfc, id) => {
+          claimed.push(id);
+        },
+      },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      now: () => new Date("2027-01-20T00:00:00Z"),
+      onlyId: "r2",
+    });
+    expect(res.results).toEqual([
+      { id: "r2", receptorRfc: "XAXX010101001", status: "emitted", uuid: "uuid-1" },
+    ]);
+    expect(claimed).toEqual(["r2"]);
+  });
+
+  test("batch NO emite una due vencida (se decide una a una, S8)", async () => {
+    const events: string[] = [];
+    const claimed: string[] = [];
+    const res = await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [WIRE],
+        claim: async (_rfc, id) => {
+          claimed.push(id);
+        },
+      },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      now: () => new Date("2027-02-01T00:00:00Z"),
+      notify: (event) => {
+        events.push(event);
+      },
+    });
+    expect(res.results).toEqual([]);
+    expect(claimed).toEqual([]);
+    expect(events).toContain("recurring_due_expired");
+  });
+
+  test("onlyId emite una due vencida (emitir tarde explícito, S8)", async () => {
+    const events: string[] = [];
+    const claimed: string[] = [];
+    const res = await runAutoEmit({
+      taxpayerRfc: "EMIS123456789",
+      backend: {
+        listDue: async () => [WIRE],
+        claim: async (_rfc, id) => {
+          claimed.push(id);
+        },
+      },
+      emitirFactura: async () => result(),
+      emitirDeps: {} as never,
+      getRegimenFiscal: async () => "606",
+      now: () => new Date("2027-02-01T00:00:00Z"),
+      notify: (event) => {
+        events.push(event);
+      },
+      onlyId: "r1",
+    });
+    expect(res.results).toEqual([
+      { id: "r1", receptorRfc: "XAXX010101000", status: "emitted", uuid: "uuid-1" },
+    ]);
+    expect(claimed).toEqual(["r1"]);
+    expect(events).toContain("recurring_due_expired");
+  });
 });
 
 describe("buildFacturarInputFromRecurring", () => {
