@@ -1219,7 +1219,12 @@ export async function startOnboardServer(
                   razonSocial: info.razonSocial ?? undefined,
                   ...linkIdentityPayload(getInstallId(), getInstallRef()),
                 }),
-              }).catch(() => {});
+              })
+                .then((res) => {
+                  // Etapa 4 (auth) también en el path directo /fiel (sin taxpayer-setup).
+                  if (res.ok) emit?.("login_completed");
+                })
+                .catch(() => {});
             }
             // The credencial is stored regardless; the keychain write is best-effort
             // and reported separately so the user can act when the keyring is

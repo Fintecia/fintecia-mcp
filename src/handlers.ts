@@ -1,4 +1,7 @@
 import { PublicLookupClient, normalizeRfc } from "./public/lookup.js";
+import { getInstallId } from "./telemetry/installId.js";
+import { getInstallRef } from "./telemetry/installRef.js";
+import { linkIdentityPayload } from "./telemetry/identity.js";
 import { buildExpresionImpresa, VerificationClient } from "./public/verify.js";
 import {
   validateDownloadArgs,
@@ -961,6 +964,7 @@ async function runDownloadJob(
           body: JSON.stringify({
             rfc: args.rfc,
             razonSocial: extractRazonSocial(material.cer) ?? undefined,
+            ...linkIdentityPayload(getInstallId(), getInstallRef()),
           }),
         });
       } catch {
