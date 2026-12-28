@@ -7,6 +7,8 @@ import {
   generateCfdiXml,
 } from "../../../src/sat/emision/generator.js";
 import type { FacturaInput } from "../../../src/sat/emision/types.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 const input: FacturaInput = {
   serie: "A",
@@ -222,6 +224,48 @@ describe("generateCfdiXml (T4)", () => {
     it("no emite el nodo cuando informacionGlobal está ausente", () => {
       const out = generateCfdiXml(input);
       expect(out).not.toContain("InformacionGlobal");
+    });
+
+    it("golden XML byte a byte (S4, factura global bimestral)", () => {
+      const goldenInput: FacturaInput = {
+        serie: "A",
+        folio: "1",
+        fecha: "2026-12-02T12:00:00",
+        formaPago: "03",
+        metodoPago: "PUE",
+        moneda: "MXN",
+        exportacion: "01",
+        lugarExpedicion: "97000",
+        emisor: { rfc: "XAXX010101000", nombre: "FINTECIA SA DE CV", regimenFiscal: "621" },
+        receptor: {
+          rfc: "XAXX010101000",
+          nombre: "PUBLICO EN GENERAL",
+          codigoPostal: "97000",
+          regimenFiscalReceptor: "616",
+          usoCfdi: "S01",
+        },
+        conceptos: [
+          {
+            claveProdServ: "84111500",
+            cantidad: 2,
+            claveUnidad: "E48",
+            descripcion: "Venta al publico en general",
+            valorUnitario: 1000,
+            objetoImp: "02",
+            traslados: [
+              { impuesto: "002", tipoFactor: "Tasa", tasaOCuota: 0.16, base: 2000, importe: 320 },
+            ],
+          },
+        ],
+        noCertificado: "00001000000000000001",
+        certificado: "-----BEGIN CERTIFICATE-----\nMIIBkTCB+w==\n-----END CERTIFICATE-----",
+        informacionGlobal: { periodicidad: "05", meses: "13", año: "2026" },
+      };
+      const expected = readFileSync(
+        path.resolve(process.cwd(), "test/fixtures/cfdi-global-40.xml"),
+        "utf8",
+      );
+      expect(generateCfdiXml(goldenInput)).toBe(expected);
     });
   });
 });

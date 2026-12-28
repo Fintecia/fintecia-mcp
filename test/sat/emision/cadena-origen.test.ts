@@ -108,7 +108,6 @@ describe("buildCadenaOriginal — InformacionGlobal (FEP #267, S2)", () => {
     '>\n  <cfdi:Emisor',
     `>\n  <cfdi:InformacionGlobal Periodicidad="05" Meses="01" Año="2026"/>\n  <cfdi:Emisor`,
   );
-
   it("incluye InformacionGlobal entre Comprobante y Emisor, orden Periodicidad→Meses→Año", () => {
     const co = buildCadenaOriginal(XML_GLOBAL);
     // Tras Comprobante (LugarExpedicion="97000") y ANTES del Emisor (XAXX...).
@@ -130,6 +129,20 @@ describe("buildCadenaOriginal — InformacionGlobal (FEP #267, S2)", () => {
 
   it("la cadena SIN InformacionGlobal queda idéntica a la original (nodo ausente no emite campos)", () => {
     expect(buildCadenaOriginal(XML)).toBe(GOLDEN);
+  });
+});
+
+describe("buildCadenaOriginal — InformacionGlobal, oráculo XSLT (FEP #267, S4)", () => {
+  // Golden derivado del XSLT oficial del SAT (cadenaoriginal_4_0.xslt): el
+  // apply-templates de cfdi:InformacionGlobal va después de los atributos de
+  // Comprobante y antes de CfdiRelacionados, con orden Periodicidad→Meses→Año.
+  // Es el cross-check externo de la posición del nodo (mismo patrón que
+  // cfdv40-min.xml → CryptoSys FirmaSAT).
+  const xml = readFixture("cfdi-global-40.xml");
+  const reference = readFixture("cfdi-global-40-cadena.txt");
+
+  it("reproduce byte a byte la cadena original con InformacionGlobal", () => {
+    expect(buildCadenaOriginal(xml)).toBe(reference);
   });
 });
 
