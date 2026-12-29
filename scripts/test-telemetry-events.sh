@@ -50,5 +50,41 @@ run_guard; assert_exit 1 "evento first_* → exit 1"
 printf 'deps.notify?.("recurring_due_expired", { id });\n' > "$TMP/src/a.ts"
 run_guard; assert_exit 0 "notify catalogado → exit 0"
 
+# Campo data válido + enum origin dentro de dominio → exit 0.
+printf 'deps.emit?.("invoice_issued", { origin: "manual", is_new_receptor: true });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 0 "data con origin manual → exit 0"
+
+# Campo data fuera del schema del evento → exit 1.
+printf 'deps.emit?.("invoice_issued", { origin: "manual", typo_field: 1 });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "campo data no permitido → exit 1"
+
+# Enum origin fuera de dominio → exit 1.
+printf 'deps.emit?.("invoice_issued", { origin: "quarterly", is_new_receptor: true });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "origin fuera de dominio → exit 1"
+
+# Evento sin schema declarado llevando data → exit 1.
+printf 'deps.emit?.("login_started", { foo: 1 });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "evento sin schema con data → exit 1"
+
+# Evento sin data (emit sin objeto) → exit 0 (data opcional).
+printf 'deps.emit?.("login_started");\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 0 "evento sin data → exit 0"
+
+# Enum origin fuera de dominio con MAYÚSCULA → exit 1 (no debe saltarse el chequeo).
+printf 'deps.emit?.("invoice_issued", { origin: "Manual", is_new_receptor: true });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "origin con mayúscula fuera de dominio → exit 1"
+
+# Enum origin fuera de dominio con DÍGITO → exit 1.
+printf 'deps.emit?.("invoice_issued", { origin: "auto2", is_new_receptor: true });\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "origin con dígito fuera de dominio → exit 1"
+
+# Llamada emit MULTI-LÍNEA con campo no permitido → exit 1 (el guard debe validarla).
+printf 'deps.emit?.("invoice_issued", {\n  origin: "manual",\n  typo_field: 1,\n});\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 1 "emit multi-línea con campo no permitido → exit 1"
+
+# Llamada emit MULTI-LÍNEA con data válida → exit 0.
+printf 'deps.emit?.("invoice_issued", {\n  origin: "manual",\n  is_new_receptor: true,\n});\n' > "$TMP/src/a.ts"
+run_guard; assert_exit 0 "emit multi-línea con data válida → exit 0"
+
 echo "Resultado: $pass pasaron, $fail fallaron"
 [ "$fail" -eq 0 ]
