@@ -87,16 +87,23 @@ done < <(grep -rhoE '(emit|notify)\??\.?\("([a-z0-9_]+)"' "$SRC" 2>/dev/null \
 # Valida los campos `data` por evento: extrae el objeto literal que sigue al
 # evento, chequea que cada campo esté en el schema del evento y que los valores
 # enumerados estén dentro de su dominio.
-while IFS= read -r line; do
+#
+# `grep -z` lee cada archivo completo (registros separados por NUL), así una
+# llamada emit/notify cuyo objeto data ocupa VARIAS LÍNEAS también se valida
+# (una llamada formateada por prettier no debe evadir el guard).
+while IFS= read -r -d '' call; do
+  # Colapsa newlines a espacios: la llamada queda en una sola línea lógica.
+  line="$(printf '%s' "$call" | tr '\n' ' ')"
+  # Sin objeto data (`{`) → data opcional, no hay nada que validar.
+  case "$line" in
+    *'{'*) ;;
+    *) continue ;;
+  esac
   # El nombre del evento es la PRIMERA cadena entre comillas (la llamada),
   # no la última (que puede ser un valor data como `reason: "no_prefill"`).
   event="$(printf '%s' "$line" | sed -E 's/^[^"]*"([a-z0-9_]+)".*/\1/')"
   # Objeto literal data entre `{` y `}` (sin llaves anidadas en el código actual).
   data="$(printf '%s' "$line" | sed -E 's/.*\{([^}]*)\}.*/\1/')"
-  # Sin objeto data: si el evento tiene schema, no es un error (data opcional).
-  if [ "$data" = "$line" ]; then
-    continue
-  fi
   allowed="${DATA_FIELDS[$event]:-}"
   if [ -z "$allowed" ]; then
     echo "[check-telemetry-events] evento '$event' lleva data pero no tiene schema declarado" >&2
@@ -104,16 +111,19 @@ while IFS= read -r line; do
     fail=1
     continue
   fi
-  # Recorre los campos separados por coma (el objeto literal es de una línea).
+  # Recorre los campos separados por coma.
   IFS=',' read -ra fields <<< "$data"
   for f in "${fields[@]}"; do
     # Trim solo whitespace (NO xargs: xargs come las comillas dobles y rompe la
     # detección de valores enum inline como `reason: "no_prefill"`).
     f="$(printf '%s' "$f" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
     [ -z "$f" ] && continue
-    name="$(printf '%s' "$f" | sed -E 's/^([A-Za-z0-9_]+)\s*:.*/\1/')"
-    # Campo enum inline: `campo: "valor"` → valida el valor literal.
-    enum_val="$(printf '%s' "$f" | sed -nE 's/^[A-Za-z0-9_]+\s*:\s*"([a-z_]+)"\s*$/\1/p')"
+    name="$(printf '%s' "$f" | sed -E 's/^([A-Za-z0-9_]+)[[:space:]]*:.*/\1/')"
+    # Campo enum inline: `campo: "valor"` → valida el valor literal. Captura
+    # CUALQUIER cadena entre comillas ([^"]+), no solo [a-z_]+: un valor fuera
+    # de dominio con mayúsculas/dígitos/guiones (p.ej. `"Manual"` o `"auto2"`)
+    # debe caer en el chequeo de dominio, no saltárselo.
+    enum_val="$(printf '%s' "$f" | sed -nE 's/^[A-Za-z0-9_]+[[:space:]]*:[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p')"
     # Pertenece al schema del evento.
     found=0
     for a in $allowed; do
@@ -137,8 +147,7 @@ while IFS= read -r line; do
       fi
     fi
   done
-done < <(grep -rhoE '(emit|notify)\??\.?\("[a-z0-9_]+"[^)]*\)' "$SRC" 2>/dev/null \
-  | grep -E '\{' | sort -u)
+done < <(grep -rhozE '(emit|notify)\??\.?\("[a-z0-9_]+"[[:space:]]*,[[:space:]]*\{[^}]*\}' "$SRC" 2>/dev/null)
 
 if [ "$fail" -ne 0 ]; then
   echo "La telemetría debe usar solo eventos noun_verb del catálogo cerrado con campos data válidos." >&2
